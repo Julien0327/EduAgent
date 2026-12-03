@@ -760,6 +760,44 @@ def _insert_batch(conn_path, batch_id: str, kind: str, file_name: str, sha: str)
         conn.close()
 
 
+def _claim_batch(conn_path, batch_id: str, kind: str, file_name: str, sha: str) -> bool:
+    """原子抢占导入权：同一事务内「检查 validating + 插入 validating 批次」。
+
+    返回 False = 已有导入正在进行（调用方按 ImportBusyError 处理）。
+    BEGIN IMMEDIATE 立即取写锁，利用 SQLite 单写者语义消除
+    check-then-insert 的 TOCTOU 竞态；事务内只做两条短语句，
+    不含解析/校验/写入，不会长时间阻塞其他连接。
+    """
+    conn = db.connect(conn_path)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        active = conn.execute(
+            "SELECT 1 FROM import_batches WHERE status = 'validating' LIMIT 1"
+        ).fetchone()
+        if active is not None:
+            conn.rollback()
+            return False
+        conn.execute(
+            "INSERT INTO import_batches (batch_id, kind, file_name, file_sha256, status,"
+            " total_rows, ok_rows, failed_rows, error_report, created_at)"
+            " VALUES (?, ?, ?, ?, 'validating', 0, 0, 0, NULL, ?)",
+            (batch_id, kind, file_name, sha, _now()),
+        )
+        conn.commit()
+        return True
+    except sqlite3.OperationalError as exc:
+        conn.rollback()
+        # busy_timeout 内拿不到写锁：按“当前不可导入”处理，由 API 转 409
+        if "locked" in str(exc).lower() or "busy" in str(exc).lower():
+            return False
+        raise
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
 def _update_batch(conn_path, batch_id: str, **fields) -> None:
     """批次状态更新走独立事务（业务数据回滚不影响批次记录）。"""
     conn = db.connect(conn_path)
@@ -787,16 +825,6 @@ def get_batch(conn_path, batch_id: str) -> dict | None:
         report.pop("error_report")
         report.update(embedded)
         return report
-    finally:
-        conn.close()
-
-
-def has_active_validating(conn_path) -> bool:
-    conn = db.connect(conn_path)
-    try:
-        return conn.execute(
-            "SELECT 1 FROM import_batches WHERE status = 'validating' LIMIT 1"
-        ).fetchone() is not None
     finally:
         conn.close()
 
@@ -878,8 +906,9 @@ def import_file(data: bytes, file_name: str, kind: str = "full", force: bool = F
     batch_id = ("imp_" + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
                 + "_" + random.randbytes(3).hex())
 
-    # 并发互斥：存在 validating 批次 → 拒绝（本次导入记为 failed 批次留痕）
-    if has_active_validating(db_path):
+    # 并发互斥（原子抢占）：事务内检查 validating + 插入 validating 批次。
+    # 两个并发导入不可能同时通过检查；后到者按 busy 处理并留痕。
+    if not _claim_batch(db_path, batch_id, kind, file_name, sha):
         _insert_batch(db_path, batch_id, kind, file_name, sha)
         report = {
             "batch_id": batch_id, "kind": kind, "file_name": file_name, "file_sha256": sha,
@@ -891,9 +920,6 @@ def import_file(data: bytes, file_name: str, kind: str = "full", force: bool = F
                       error_report=json.dumps({"fatal": report["fatal"], "errors": [],
                                                "warnings": []}, ensure_ascii=False))
         raise ImportBusyError(report)
-
-    _insert_batch(db_path, batch_id, kind, file_name, sha)
-    _update_batch(db_path, batch_id, status="validating")
 
     fatal: str | None = None
     errors: list[Issue] = []

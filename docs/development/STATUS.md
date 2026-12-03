@@ -1,10 +1,21 @@
 # EduMate 当前状态（STATUS）
 
-> 最后更新：2026-11-22（**仓库展示与发布**：README 顶部 6 枚真实 badge + 目录 + 在线演示前置；GitHub description/topics 已填；发布 `v0.6.0`。此前 **Phase 6 ✅ 关账**：S0–S3 全部完成；线上 **https://edumateaip.xyz**（容器 healthy、health 200、无 Token 401 / 带 Token 200、演示班诊断 200、MCP 200、证书至 2027-02-18、每日 02:00 备份 cron）；**555 passed**、CI 绿、合规 high=0/medium=0；用户 2026-11-20 确认 Token 正常、无遗留问题）。**新会话开工前必读本文件 + ROADMAP.md + 技术方案 §8/§9/§12 + PHASE6-PLAN.md**，以项目文档、实际代码和本目录状态文档为准，不依赖旧会话聊天记录。
+> 最后更新：2026-12-03（**导入接口并发修复**：事件循环阻塞修复 + 原子抢占，全量 **557 passed**（Git Bash）；详见下方 2026-12-03 小节。此前 2026-11-22 **仓库展示与发布**：README 顶部 6 枚真实 badge + 目录 + 在线演示前置；GitHub description/topics 已填；发布 `v0.6.0`。此前 **Phase 6 ✅ 关账**：S0–S3 全部完成；线上 **https://edumateaip.xyz**（容器 healthy、health 200、无 Token 401 / 带 Token 200、演示班诊断 200、MCP 200、证书至 2027-02-18、每日 02:00 备份 cron）；**555 passed**、CI 绿、合规 high=0/medium=0；用户 2026-11-20 确认 Token 正常、无遗留问题）。**新会话开工前必读本文件 + ROADMAP.md + 技术方案 §8/§9/§12 + PHASE6-PLAN.md**，以项目文档、实际代码和本目录状态文档为准，不依赖旧会话聊天记录。
 
 ## 当前位置
 
 **Phase 0 ✅｜Phase 1 ✅｜Phase 2 ✅｜Phase 3 ✅｜Phase 4 ✅｜Phase 5 ✅（2026-11-19，S0–S4 + 真实验证）｜Phase 6（工程完善与上线）✅（2026-11-20，S0–S3 + 每日备份）**
+
+### 2026-12-03 导入接口并发修复
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| 事件循环阻塞 | `POST /api/import` 内同步 `importer.import_file()` 改由 `run_in_threadpool` 执行；导入期间健康检查 / SSE 不再停摆 | `backend/app/api/import_api.py` |
+| 并发互斥 | 新增 `_claim_batch`：`BEGIN IMMEDIATE` 事务内「检查 validating + 插入 validating」，消除 check-then-insert 的 TOCTOU | `backend/app/storage/importer.py` |
+| 回归测试 | 新增 2 项：导入期间 `/api/health` < 0.3s 且导入未结束；10 轮并发抢占恰好一胜一负 | `backend/tests/test_import_api.py` |
+| 验证 | 全量 **557 passed**（35.05s，Git Bash，OpenSSL 3.2.1 在 PATH）；Phase 6 关账 555 + 新增 2 | pytest 输出 |
+| 环境备注 | PowerShell 默认 PATH 无 `openssl`，3 个 interop TLS 用例会失败（环境性，非回归）；用 Git Bash 或临时加 `D:\Git\mingw64\bin`。可选后续：测试 CA 改为仓库 fixture | 本文件「环境备忘」 |
+| 文档 | `CLAUDE.md` 测试基线 98→557；STATUS 新增本节 | 本文件 + `CLAUDE.md` |
 
 ### 2026-11-22 仓库展示与发布（v0.6.0）
 
@@ -1042,6 +1053,6 @@ Phase 2 功能步骤 S1–S7 全部完成，测试 **311 passed**；用户确认
 
 ## 环境备忘
 
-- 本地：Windows 11，Python 3.13.7（`.venv`），pytest **555 用例**（Phase 6 关账基线），Docker Desktop。⚠️ **pytest 依赖 openssl 在 PATH**（`D:\Git\mingw64\bin`，2026-11-11 踩坑记录）。⚠️ **git push 需关闭 TUN**（SSH 22/443 被 fake-IP 拦截，2026-11-14 实测；HTTPS 通道可达可作备选，gh 已认证）。⚠️ **杀本地起服进程用 `taskkill //F //PID <pid>`**（PID 从 `netstat -ano | grep :<port>` 取；MSYS pkill 与 `taskkill //IM uvicorn.exe` 均杀不掉原生 python 进程——2026-11-17 踩坑：旧进程占端口导致冒烟测到旧代码，须核对响应与新逻辑一致）。
+- 本地：Windows 11，Python 3.13.7（`.venv`），pytest **557 用例**（2026-12-03；Phase 6 关账时为 555），Docker Desktop。⚠️ **pytest 依赖 openssl 在 PATH**（`D:\Git\mingw64\bin`；PowerShell 默认没有，Git Bash 自带 `/mingw64/bin`——2026-11-11 踩坑、2026-12-03 复核）。⚠️ **git push 需关闭 TUN**（SSH 22/443 被 fake-IP 拦截，2026-11-14 实测；HTTPS 通道可达可作备选，gh 已认证）。⚠️ **杀本地起服进程用 `taskkill //F //PID <pid>`**（PID 从 `netstat -ano | grep :<port>` 取；MSYS pkill 与 `taskkill //IM uvicorn.exe` 均杀不掉原生 python 进程——2026-11-17 踩坑：旧进程占端口导致冒烟测到旧代码，须核对响应与新逻辑一致）。
 - BGE 模型缓存：`data/models/fastembed`（90.8MB，gitignore 覆盖）；fastembed 0.9.1 + onnxruntime 1.32.0 已入 venv 并锁进 requirements.txt。
 - 服务器：阿里云 ECS 2C 1.7G（47.116.76.175，Ubuntu 22.04.5），/opt/EduAgent，Docker + compose 部署（容器 `deploy-web-1`，仅回环 8000），nginx 80→301→443，certbot 自动续期。

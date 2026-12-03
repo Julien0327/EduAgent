@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 
 from backend.app.storage import importer
 from backend.app.storage.templates import build_import_template
@@ -39,7 +40,7 @@ def get_template() -> Response:
         headers={"Content-Disposition": 'attachment; filename="edumate_import_template.xlsx"'},
     )
 
-
+# 项目里唯一的异步导入接口。
 @router.post("")
 async def import_data(request: Request,
                       kind: str = Query("full"),
@@ -54,8 +55,11 @@ async def import_data(request: Request,
     if not data:
         raise HTTPException(400, "请求体为空：请上传 xlsx 文件二进制")
     try:
-        report = importer.import_file(
-            data, file_name, kind=kind, force=force, db_path=_db_path()
+        # 同步阻塞调用必须放进线程池，否则会占住事件循环
+        report = await run_in_threadpool(
+            importer.import_file,
+            data, file_name,
+            kind=kind, force=force, db_path=_db_path(),
         )
     except importer.ImportFatalError as exc:
         raise HTTPException(400, str(exc)) from exc

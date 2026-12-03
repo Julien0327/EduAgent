@@ -8,10 +8,15 @@ openpyxl 生成的 xlsx 字节流走完整 HTTP → importer → SQLite 链路�
 1 合法导入 / 2 含错文件定位与 partial / 3 重复指纹拒绝 / 4 force 覆盖重导 /
 5 写入中断整批回滚 + 启动清扫 + 并发互斥；业务归属校验、kind 校验、模板端点。
 """
+import asyncio
 import io
 import json
+import threading
+import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
+import httpx
 import pytest
 
 from backend.tests.conftest import AUTH_HEADERS
@@ -47,7 +52,9 @@ def client(env):
 def build_workbook(**sheets: list[list]) -> bytes:
     """真实生成 xlsx 字节流（openpyxl），sheet 名 → 行列表（首行表头）。"""
     wb = Workbook()
-    wb.remove(wb.active)
+    sheet = wb.active
+    assert sheet is not None
+    wb.remove(sheet)
     for name, rows in sheets.items():
         ws = wb.create_sheet(title=name)
         for row in rows:
@@ -57,7 +64,7 @@ def build_workbook(**sheets: list[list]) -> bytes:
     return buf.getvalue()
 
 
-def post_import(client, data: bytes, **params) -> object:
+def post_import(client, data: bytes, **params) -> httpx.Response:
     return client.post("/api/import", params=params, content=data,
                        headers={"Content-Type": "application/octet-stream"})
 
@@ -106,7 +113,7 @@ def full_book(kp: str | None = None) -> bytes:
 
 def answers_only_book(scores: dict[str, float]) -> bytes:
     """只含答题记录表的工作簿（覆盖重导场景；数据引用库内既有班级/学生/考试）。"""
-    rows = [["考试名称", "班级", "学号", "题号", "得分", "对错"]]
+    rows: list[list[str | int | float]] = [["考试名称", "班级", "学号", "题号", "得分", "对错"]]
     for key, score in scores.items():  # key: "S01:1"
         student_no, q_no = key.split(":")
         rows.append(["七下期中考试", "初一（1）班", student_no, int(q_no), score,
@@ -519,3 +526,74 @@ def test_reimport_guarded_by_business_rules(env, client):
                            "exam_questions": 3, "student_answers": 4}
     codes = {e["code"] for e in second["errors"]}
     assert "E_CONFLICT" in codes and "E_DUP" in codes
+
+
+# ---------------------------------------------------------------- 回归：并发与事件循环
+
+
+def test_import_does_not_block_event_loop(monkeypatch):
+    """回归：async 路由里同步调用 import_file 会占住事件循环。
+
+    导入进行中，健康检查必须能及时响应；且导入任务此时应仍未结束。
+    """
+    started = threading.Event()
+
+    def slow_import(*args, **kwargs):
+        started.set()
+        time.sleep(0.5)
+        return {"batch_id": "imp_fake", "status": "committed",
+                "errors": [], "warnings": []}
+
+    monkeypatch.setattr(importer, "import_file", slow_import)
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://test", headers=AUTH_HEADERS
+        ) as ac:
+            t0 = time.perf_counter()
+            task = asyncio.create_task(
+                ac.post("/api/import", params={"kind": "full"}, content=b"fake-xlsx")
+            )
+            deadline = t0 + 2.0
+            while not started.is_set():
+                assert time.perf_counter() < deadline, "导入未在 2s 内开始"
+                await asyncio.sleep(0.01)
+            resp = await ac.get("/api/health")
+            elapsed = time.perf_counter() - t0
+            import_still_running = not task.done()
+            await task
+            return resp, elapsed, import_still_running
+
+    resp, elapsed, import_still_running = asyncio.run(scenario())
+    assert resp.status_code == 200
+    assert import_still_running, "导入应仍在后台线程执行，不应阻塞事件循环"
+    assert elapsed < 0.3, f"健康检查被导入阻塞了 {elapsed:.2f}s"
+
+
+def test_claim_batch_is_exclusive_under_concurrency(tmp_path):
+    """并发抢占同一导入权：每轮必须恰好一个成功、一个返回 False。"""
+    db_file = tmp_path / "claim.sqlite"
+    db.apply_migrations(str(db_file))
+    barrier = threading.Barrier(2)
+
+    def claim(batch_id):
+        barrier.wait(timeout=5)
+        return importer._claim_batch(
+            db_file, batch_id, "full", "t.xlsx", uuid.uuid4().hex
+        )
+
+    for round_no in range(10):
+        ids = [f"imp_race_{round_no}_a", f"imp_race_{round_no}_b"]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(claim, ids))
+        assert sorted(results) == [False, True], (round_no, results)
+
+        conn = db.connect(db_file)
+        try:
+            conn.execute(
+                "DELETE FROM import_batches WHERE batch_id IN (?, ?)", ids
+            )
+            conn.commit()
+        finally:
+            conn.close()

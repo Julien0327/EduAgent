@@ -19,7 +19,7 @@
 - 跨会话需要的信息必须落盘；聊天记录不作存档依据
 
 ## 工程约定
-- 测试：`.venv/Scripts/python.exe -m pytest`（Windows；基线 98 passed；根 `tests/` 为服务器侧 e2e，本地不收集——pytest.ini 已限定 testpaths）
+- 测试：`.venv/Scripts/python.exe -m pytest`（Windows；基线 **557 passed**（2026-12-03）；interop TLS 用例需 `openssl` 在 PATH——PowerShell 默认没有，用 Git Bash 或临时把 `D:\Git\mingw64\bin` 加入 PATH；根 `tests/` 为服务器侧 e2e，本地不收集——pytest.ini 已限定 testpaths）
 - 启动：`python -m uvicorn backend.main:app --app-dir .`（仓库根执行）
 - 导入：全仓 `backend.*` 绝对导入（决策⑮），新文件保持同风格
 - git：禁止 force push、禁止重置远程历史；commit 信息以 `Co-Authored-By: Claude Code <noreply@anthropic.com>` 结尾
