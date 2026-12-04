@@ -42,8 +42,8 @@ class TaskRequest(BaseModel):
     session_id: str | None = None  # §7.1：任务归属会话（缺省=独立任务）
 
 
-@router.post("/tasks", status_code=202)
-def create_task(req: TaskRequest) -> dict:
+@router.post("/tasks", status_code=202, response_model=None)
+def create_task(req: TaskRequest) -> dict | JSONResponse:
     prompt = req.prompt.strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="任务描述不能为空，请输入你的需求")
