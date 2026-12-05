@@ -13,6 +13,8 @@ import backend.app.agent.llm_utils as llm_utils
 import backend.app.agent.workflow as wf
 from backend.app.agent import planner
 from backend.app.agent.llm_client import LLMError, LLMResponse
+from backend.app.knowledge import loader
+from backend.app.scope import detect_unsupported_scope
 
 
 class FakeLLM:
@@ -226,6 +228,38 @@ def test_planner_fallback_on_llm_failure(monkeypatch):
     p = planner.plan("请对《分数与百分数》做一次章节小测并生成学情报告")
     assert p.workflow == "exam_loop"
     assert p.params.chapter == "分数与百分数"
+
+
+def test_fallback_plan_uses_primary_seed_chapter():
+    """兜底默认章节来自种子数据，不使用初中旧默认值；无显式章节时给出追问。"""
+    p = planner.fallback_plan("帮我出个卷子")
+    assert p.params.chapter == loader.load_knowledge_points()["chapter"]
+    assert p.params.chapter != "一元二次方程"
+    assert detect_unsupported_scope(p.params.chapter) is None
+    assert p.need_clarification
+
+
+def test_fallback_plan_keeps_explicit_chapter():
+    """prompt 有《》时使用显式章节，不追问。"""
+    p = planner.fallback_plan("帮我出《分数与百分数》的卷子")
+    assert p.params.chapter == "分数与百分数"
+    assert p.need_clarification is None
+
+
+def test_fallback_plan_lesson_topic_uses_primary_default():
+    """教案兜底主题也不越界。"""
+    p = planner.fallback_plan("帮我写一份教案")
+    assert p.workflow == "lesson_plan"
+    assert p.params.topic == loader.load_knowledge_points()["chapter"]
+    assert p.need_clarification
+
+
+def test_plan_without_chapter_uses_primary_default(monkeypatch):
+    """LLM 失败且无《》时，plan() 走兜底并返回小学默认章节 + 追问。"""
+    monkeypatch.setattr(llm_utils, "get_llm_service", lambda: FakeLLM([]))
+    p = planner.plan("帮我出个卷子")
+    assert p.params.chapter == loader.load_knowledge_points()["chapter"]
+    assert p.need_clarification
 
 
 # ---------- 任务接口 ----------
