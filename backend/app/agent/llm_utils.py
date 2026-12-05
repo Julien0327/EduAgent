@@ -15,7 +15,7 @@ import ast
 import json
 import re
 import time
-from typing import Type
+from typing import Type, TypeVar, cast
 
 from pydantic import BaseModel, ValidationError
 
@@ -23,6 +23,8 @@ from backend.app.agent.llm_client import LLMError, get_llm_service
 from backend.logging_config import get_logger
 
 _log = get_logger("app.agent.llm_utils")
+
+ModelT = TypeVar("ModelT", bound=BaseModel)
 
 
 def model_to_tool_schema(name: str, description: str, model: Type[BaseModel]) -> dict:
@@ -144,12 +146,12 @@ def _structured_completion_impl(
     system: str,
     user: str,
     submit_name: str,
-    submit_model: Type[BaseModel],
+    submit_model: type[ModelT],
     max_attempts: int = 3,
     history: list[dict] | None = None,
     deadline: float | None = None,
     return_content: bool = False,
-):
+) -> ModelT | tuple[ModelT, str]:
     llm = get_llm_service()
     submit_tool = model_to_tool_schema(submit_name, "提交结构化结果", submit_model)
     tool_choice = _tool_choice(submit_name)
@@ -175,7 +177,7 @@ def _structured_completion_impl(
             )
             continue
         try:
-            model = submit_model.model_validate(args)
+            model = cast(ModelT, submit_model.model_validate(args))
             return (model, resp.content or "") if return_content else model
         except ValidationError as exc:
             last_err = str(exc.errors())
@@ -194,11 +196,11 @@ def structured_completion(
     system: str,
     user: str,
     submit_name: str,
-    submit_model: Type[BaseModel],
+    submit_model: type[ModelT],
     max_attempts: int = 3,
     history: list[dict] | None = None,
     deadline: float | None = None,
-) -> BaseModel:
+) -> ModelT:
     """强制 LLM 以 submit_name 工具调用返回结构化参数，校验通过后返回模型实例。
 
     history（Phase 2 / S5，§7.1）：多轮上下文（最近 N 轮、已截断），插在
@@ -206,25 +208,25 @@ def structured_completion(
     deadline（Phase 5 / S4 预算）：time.monotonic() 绝对截止点；到点即停止重试并
     抛 LLMError（调用方据此降级）。默认 None=不限制（向后兼容）。
     """
-    return _structured_completion_impl(
+    return cast(ModelT, _structured_completion_impl(
         system, user, submit_name, submit_model, max_attempts, history,
-        deadline, return_content=False)
+        deadline, return_content=False))
 
 
 def structured_completion_with_content(
     system: str,
     user: str,
     submit_name: str,
-    submit_model: Type[BaseModel],
+    submit_model: type[ModelT],
     max_attempts: int = 3,
     history: list[dict] | None = None,
     deadline: float | None = None,
-) -> tuple[BaseModel, str]:
+) -> tuple[ModelT, str]:
     """同 structured_completion，但额外返回模型的正文 content（用于把长理由移出参数）。
 
     Phase 5 / S4：质检复核把"理由"放在 content，工具参数只保留短字段，避免模型
     在 JSON 中输出未加引号的长文本。
     """
-    return _structured_completion_impl(
+    return cast(tuple[ModelT, str], _structured_completion_impl(
         system, user, submit_name, submit_model, max_attempts, history,
-        deadline, return_content=True)
+        deadline, return_content=True))
