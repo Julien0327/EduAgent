@@ -19,7 +19,7 @@ from typing import Type, TypeVar, cast
 
 from pydantic import BaseModel, ValidationError
 
-from backend.app.agent.llm_client import LLMError, get_llm_service
+from backend.app.agent.llm_client import LLMError, LLMResponse, get_llm_service
 from backend.logging_config import get_logger
 
 _log = get_logger("app.agent.llm_utils")
@@ -50,8 +50,10 @@ def _tool_choice(name: str) -> str:
     return "auto"
 
 
-def _call_with_retry(llm, messages, submit_tool, tool_choice, retries=2,
-                     deadline: float | None = None):
+def _call_with_retry(
+    llm, messages, submit_tool, tool_choice, retries=2,
+    deadline: float | None = None,
+) -> LLMResponse:
     """传输层：LLM 调用失败（超时/网络/限流）按指数退避重试 retries 次。
 
     ``deadline``（Phase 5 / S4 预算）：time.monotonic() 绝对截止点；到点不再发起
@@ -68,6 +70,7 @@ def _call_with_retry(llm, messages, submit_tool, tool_choice, retries=2,
                 raise
             time.sleep(2 ** i)  # 1s、2s
 
+    raise LLMError(f"LLM 调用在 {retries + 1} 次尝试后仍失败")
 
 def _quote_unquoted_field(raw: str, field: str) -> str | None:
     """保守修复：把 ``"field": <未加引号的值>, "<下一个键>":`` 中的值加引号。
