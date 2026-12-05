@@ -55,3 +55,7 @@ eab.json
 
 # ================= 本地私有材料（不入库） =================
 docs/development/RESUME-AMMO.md
+
+# ================= 本地学习资料（不入库） =================
+docs/development/BACKEND-MAP.md
+docs/development/LEARNING-NOTES.md
