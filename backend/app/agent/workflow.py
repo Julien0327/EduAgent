@@ -1,14 +1,15 @@
-"""工作流编排（Workflow）。
+# 工作流编排（Workflow）
 
-预定义工作流 + 节点内单工具调用（对应技术方案 §4 / §6）。三个工作流：
-    - exam_loop：章节小测一条龙（种子题库出卷 + 成绩分析 + 学情报告）
-    - question_gen：智能组卷（LLM 实时出题）
-    - lesson_plan：AI 教案生成
+# 预定义工作流 + 节点内单工具调用。
+# 三个工作流：
+# - exam_loop：种子题库出卷 + 成绩分析 + 学情报告
+# - question_gen：智能组卷，LLM 实时出题
+# - lesson_plan：AI 教案生成
 
-工作流由 Python 函数按固定顺序组成；任一节点失败即中止（fail-fast），
-配合全局超时上限，杜绝无限循环（对应技术方案 §22）。出卷与成绩分析两条腿
-都用种子题库，保证试卷 / 答题卡 / 报告数据一致（技术方案 §14「两者互不依赖」）。
-"""
+# 工作流由 Python 函数按固定顺序组成；任一节点失败即中止（fail-fast），
+# 配合全局超时上限，杜绝无限循环
+# 出卷与成绩分析两者都用种子题库，保证试卷 / 答题卡 / 报告数据一致
+
 import json
 import time
 
@@ -34,7 +35,7 @@ from backend.logging_config import task_logger
 from backend.interop.orchestrator import orchestrate_sync
 from backend.interop.config import AcpSettings
 
-WORKFLOW_TIMEOUT = 180  # 秒，全局任务上限（§22）
+WORKFLOW_TIMEOUT = 180  # 180 秒，全局任务上限
 
 # 产物文件名
 EXAM_FILE = "01_试卷.docx"
@@ -43,18 +44,19 @@ REPORT_FILE = "03_学情报告.pdf"
 LESSON_PLAN_FILE = "01_教案.docx"
 DIAGNOSIS_FILE = "04_诊断结果.json"
 DIAGNOSIS_PDF_FILE = "05_学情诊断报告.pdf"
-CRITIQUE_FILE = "03_质检报告.json"  # question_gen 质检回流产物（Phase 5 / S2）
+CRITIQUE_FILE = "03_质检报告.json"  # question_gen 质检回流产物
 
 
 class ProcessStep(BaseModel):
-    """教学过程中的一个环节。"""
+    # 教案里的一个教学环节：step 是环节名，detail 是具体内容
 
     step: str
     detail: str
 
 
 class LessonPlanContent(BaseModel):
-    """教案正文（结构化，匹配 lesson_plan.create_lesson_plan_docx 的 content）。"""
+    # 教案正文内容结构，匹配 structured_completion 的 submit_lesson_plan 工具 schema
+    # 教案正文结构化，匹配 lesson_plan.create_lesson_plan_docx 的 content）
 
     objectives: list[str]
     key_points: str
@@ -65,30 +67,41 @@ class LessonPlanContent(BaseModel):
 
 # ---------- 节点 ----------
 
+# 理解任务意图，调用 Planner 
 def _understand_task(ctx: TaskContext) -> str:
+    # 返回一个结构化对象p，包含 workflow + params
     p = plan(ctx.prompt)
+    # 确定执行的工作流类型（exam_loop / question_gen / lesson_plan）
     ctx.workflow = p.workflow
+    # 将解析出的参数存入 ctx.params，进行数据交接，供后续节点使用
     ctx.params = p.params.model_dump()
     return f"识别为 {p.workflow}，章节「{p.params.chapter}」"
 
 
+# 检索知识点
 def _fetch_knowledge(ctx: TaskContext) -> str:
     params = ctx.params
     r = run_tool("search_knowledge_points", {
+        # 如果 params 中存在 subject，就使用它；如果不存在，就使用默认值 "数学"
         "subject": params.get("subject", "数学"),
+        # 如果没有 chapter，先返回空字符串。如果最终结果为空，再使用 "综合"
         "query": params.get("chapter", "") or "综合",
         "stage": params.get("stage"),
     })
+    # Python 小语法：列表推导式（List Comprehension）
     kps = r["knowledge_points"]
     ctx.params["knowledge_points"] = [kp["name"] for kp in kps]
-    # §4.4 引用注入：图谱取数登记 KP 引用（used_in 由产物装配节点补齐）
+    # 引用追踪，图谱检索到的知识点在 ctx.citations 中登记，供后续产物装配使用
+    # used_in 由产物装配节点补齐
+    # 将来生成的试卷、教案等产物，就可以追溯它们使用了哪些知识库内容
     for kp in kps:
         ctx.citations.record("kp", kp["ref"])
     return f"检索到 {len(kps)} 个知识点"
 
 
+# 加载种子题库
 def _generate_exam_seed(ctx: TaskContext) -> str:
-    """一条龙（exam_loop）出卷：用种子题库，保证与成绩分析一致。"""
+    # exam_loop 专用：加载种子题库，保证出卷和成绩分析使用同一套题
     bank = loader.load_question_bank()
     ctx.params["title"] = bank["title"]
     ctx.params["questions"] = bank["questions"]
@@ -99,9 +112,11 @@ def _generate_exam_seed(ctx: TaskContext) -> str:
     return f"加载题库 {len(bank['questions'])} 道题（总分 {bank['total_score']}）"
 
 
+# 调用大模型实时生成试题
 def _generate_questions_llm(ctx: TaskContext) -> str:
-    """智能组卷（question_gen）出题：LLM 实时命制。"""
+    # 智能组卷（question_gen）出题
     params = ctx.params
+    # 把前面检索到的知识点、题目数量、难度、题型和总分参数传递给 generate_questions 工具。
     r = run_tool("generate_questions", {
         "knowledge_points": params.get("knowledge_points", []),
         "count": params.get("count", 10),
@@ -109,19 +124,27 @@ def _generate_questions_llm(ctx: TaskContext) -> str:
         "question_types": params.get("question_types", ["选择题", "填空题", "解答题"]),
         "total_score": params.get("total_score", 100),
     })
+    # 如果工具返回了错误，就抛出异常
     if "error" in r:
         raise ValueError(f"出题失败：{r['error']}")
+    # 然后进行了第二层检查：即使工具没有返回 error，也要检查有没有真正生成题目。
+    # 如果没有题目，就不能继续生成试卷，并提示异常
     questions = r.get("questions") or []
     if not questions:
         raise ValueError("出题失败：未生成任何题目")
+    # 如果一切顺利，就把生成的题目存入 ctx.params 中，提供上下文，给后续节点用
     ctx.params["title"] = f"{params.get('chapter', '')} 课堂小测"
+    # 下一个节点就可以直接读取，然后就能组卷和生成答题卡了
     ctx.params["questions"] = questions
     return f"LLM 出题 {len(questions)} 道（总分 {r.get('total_score', '?')}）"
 
-
+# 生成 Word 试卷：写文件、登记产物、补引用
 def _build_exam_docx(ctx: TaskContext) -> str:
+    # 为当前任务生成一个文件，并保存路径
     path = file_store.build_output_path(ctx.task_id, EXAM_FILE)
+    # 真正调用 create_exam_docx 函数生成试卷文件
     exam_docx.create_exam_docx(ctx.params["title"], ctx.params["questions"], path)
+    # 将生成的文件登记为当前任务的产物，让系统知道文件已经生成
     ctx.add_artifact("试卷", EXAM_FILE, path)
     # §4.4 装配：卷面每题的使用位置；KP 为整卷出题依据
     for i, q in enumerate(ctx.params["questions"], 1):
@@ -133,6 +156,7 @@ def _build_exam_docx(ctx: TaskContext) -> str:
 
 
 def _build_answer_sheet(ctx: TaskContext) -> str:
+    # 生成 Excel 答题卡，并登记产物和逐题引用
     path = file_store.build_output_path(ctx.task_id, ANSWER_SHEET_FILE)
     answer_sheet.create_answer_sheet_xlsx(ctx.params["title"], ctx.params["questions"], path)
     ctx.add_artifact("答题卡", ANSWER_SHEET_FILE, path)
@@ -144,12 +168,14 @@ def _build_answer_sheet(ctx: TaskContext) -> str:
 
 
 def _load_student_answers(ctx: TaskContext) -> str:
+    # 加载预置学生答题数据，供成绩分析使用
     answers = loader.load_student_answers()
     ctx.params["student_answers"] = answers
     return f"加载预置答题 {len(answers['students'])} 名学生"
 
 
 def _analyze_scores(ctx: TaskContext) -> str:
+    # 统计平均分、及格率等指标，并找出薄弱知识点
     result = score_analysis.analyze_scores(
         ctx.params["student_answers"], ctx.params["question_bank"]
     )
@@ -160,6 +186,7 @@ def _analyze_scores(ctx: TaskContext) -> str:
 
 
 def _diagnose(ctx: TaskContext) -> str:
+    # 旧版本地诊断节点；当前 exam_loop 实际使用 _a2a_diagnose
     weak_names = [kp["name"] for kp in ctx.params["weak_knowledge_points"]]
     r = run_tool("generate_diagnosis", {
         "stats": ctx.params["stats"],
@@ -170,21 +197,15 @@ def _diagnose(ctx: TaskContext) -> str:
 
 
 
+# A2A 调用外部 Agent（失败时回退本地诊断）
 def _a2a_diagnose(ctx: TaskContext) -> str:
-    """A2A-enhanced diagnosis: call external Agent via Discovery→RPC, fallback to local.
-    
-    Minimal invasive integration point for exam_loop.
-    - Generates a structured query from current stats + weak knowledge points
-    - Calls orchestrate_sync() with explicit timeout
-    - On success: writes external diagnosis + metadata into ctx.params
-    - On failure: falls back to local generate_diagnosis tool (never breaks workflow)
-    - Always records a2a metadata (taskId, partner_aic, status) for auditability
-    """
+    # 优先调用外部 Agent 做学情诊断；失败时回退本地 LLM，再失败则用模板兜底
+    # 无论成功失败都记录 a2a_metadata，便于排查
     log = task_logger("app.agent.workflow", ctx.task_id)
     weak_names = [kp["name"] for kp in ctx.params["weak_knowledge_points"]]
     stats = ctx.params["stats"]
     
-    # Build structured query for external Agent
+    # 组装给外部 Agent 的诊断请求
     query = (
         f"EduMate学情诊断协作请求：\n"
         f"班级平均分{stats.get('avg', 'N/A')}，及格率{stats.get('pass_rate', 0)*100:.1f}%，"
@@ -202,24 +223,29 @@ def _a2a_diagnose(ctx: TaskContext) -> str:
         _acp = AcpSettings()
         if not _acp.trust_bundle_path:
             raise RuntimeError("A2A skipped: no trust bundle configured")
-        # Use CLIENT cert for outbound Discovery/RPC (not server cert)
+        # 出站调用使用客户端证书（不是服务端证书）
         _client_cert = _os.environ.get("ACP_CLIENT_CERT_PATH", "")
         _client_key = _os.environ.get("ACP_CLIENT_KEY_PATH", "")
         if not _client_cert or not _client_key:
-            # Fallback to ACP_CERT_PATH/ACP_KEY_PATH if client-specific vars not set
+            # 没配客户端证书时，退回 ACP_CERT_PATH/ACP_KEY_PATH
             _client_cert = str(_acp.cert_path) if _acp.cert_path else ""
             _client_key = str(_acp.key_path) if _acp.key_path else ""
         if not _client_cert or not _client_key:
             raise RuntimeError("A2A skipped: no client cert/key configured")
         _verify = str(_acp.trust_bundle_path)
         _cert = (_client_cert, _client_key)
-        result = orchestrate_sync(query, timeout=5.0, verify=_verify, cert=_cert)
+        result = orchestrate_sync(
+            query, 
+            timeout=5.0, 
+            verify=_verify, 
+            cert=_cert
+        )
         task_id = result.get("taskId", "")
         status = result.get("status", "")
         products_text = result.get("products_text", "")
         
         if status and status.lower() in ("completed", "success") and products_text.strip():
-            # External Agent succeeded: use its output as diagnosis
+            # 外部 Agent 成功：用它的结果作为诊断
             ctx.params["diagnosis"] = {
                 "source": "a2a_external_agent",
                 "content": products_text,
@@ -238,11 +264,11 @@ def _a2a_diagnose(ctx: TaskContext) -> str:
             raise ValueError(f"External Agent returned non-success: status={status}")
             
     except Exception as exc:
-        # Fallback to local diagnosis — never break the workflow
+        # 外部 Agent 失败：回退本地诊断，不能中断工作流
         log.warning("A2A diagnosis failed (%s), falling back to local. Error: %s", type(exc).__name__, exc)
         a2a_meta.update({"fallback_used": True, "error": str(exc)})
         ctx.params["a2a_metadata"] = a2a_meta
-        # Original local diagnosis logic (identical to _diagnose)
+        # 与 _diagnose 相同的本地诊断逻辑
         try:
             r = run_tool("generate_diagnosis", {
                 "stats": stats,
@@ -251,11 +277,12 @@ def _a2a_diagnose(ctx: TaskContext) -> str:
             ctx.params["diagnosis"] = r
             return "生成学情诊断（本地回退）"
         except Exception as fallback_exc:
-            # Double-failure: A2A + local both failed. Return safe degraded result
-            # that satisfies _build_report_pdf's expected diagnosis dict schema.
+            # 双重失败：外部和本地都挂了，返回安全降级结果
+            # 保证满足 _build_report_pdf 对 diagnosis 结构的约定
             log.error("Local diagnosis also failed (%s). Using degraded fallback. Error: %s",
                       type(fallback_exc).__name__, fallback_exc)
             a2a_meta["fallback_error"] = str(fallback_exc)
+            # 三层降级
             ctx.params["diagnosis"] = {
                 "summary": "学情诊断暂不可用（外部Agent与本地LLM均失败）",
                 "diagnosis": f"薄弱知识点：{', '.join(weak_names) or '无'}",
@@ -264,6 +291,7 @@ def _a2a_diagnose(ctx: TaskContext) -> str:
             return "生成学情诊断（降级兜底）"
 
 def _build_report_pdf(ctx: TaskContext) -> str:
+    # 根据成绩统计和诊断内容生成学情报告 PDF
     path = file_store.build_output_path(ctx.task_id, REPORT_FILE)
     report_pdf.create_report_pdf(
         ctx.params["stats"], ctx.params["diagnosis"], ctx.params["weak_knowledge_points"], path
@@ -273,6 +301,7 @@ def _build_report_pdf(ctx: TaskContext) -> str:
 
 
 def _generate_lesson_plan_content(ctx: TaskContext) -> str:
+    # 让 LLM 按结构化 schema 生成教案正文，结果存入 ctx.params["lesson_content"]
     topic = ctx.params.get("topic") or ctx.params.get("chapter", "")
     # §4.4：教案基于检索到的知识点生成（KP 引用已在 _fetch_knowledge 登记，
     # used_in 由 _build_lesson_plan_docx 装配）；KP 描述进 prompt 提升针对性
@@ -289,6 +318,7 @@ def _generate_lesson_plan_content(ctx: TaskContext) -> str:
         "教学难点(difficult_points)、教学过程(process，3-4 步，每步含 step 与 detail 字段)、"
         "课后作业(homework)。"
     )
+    #让 LLM 按照 schema 生成指定的结构化内容
     content = structured_completion(system, user, "submit_lesson_plan", LessonPlanContent)
     ctx.params["lesson_content"] = {
         "objectives": content.objectives,
@@ -301,6 +331,7 @@ def _generate_lesson_plan_content(ctx: TaskContext) -> str:
 
 
 def _build_lesson_plan_docx(ctx: TaskContext) -> str:
+    # 把教案正文渲染成 Word 文档，并标注知识点引用
     path = file_store.build_output_path(ctx.task_id, LESSON_PLAN_FILE)
     lesson_plan.create_lesson_plan_docx(
         ctx.params.get("topic", "") or ctx.params.get("chapter", ""),
@@ -317,7 +348,7 @@ def _build_lesson_plan_docx(ctx: TaskContext) -> str:
 # ---------- Phase 3 / S3：class_diagnosis 工作流节点 ----------
 
 def _compute_diagnosis(ctx: TaskContext) -> str:
-    """确定性诊断：数据 + 掌握度 + 归因 + 真实题库推荐（零 LLM）。"""
+    # 确定性诊断：数据 + 掌握度 + 归因 + 真实题库推荐（零 LLM）
     from backend.app.diagnosis import service as diagnosis_service
 
     class_id = ctx.params["class_id"]
@@ -341,7 +372,7 @@ def _compute_diagnosis(ctx: TaskContext) -> str:
 
 
 def _narrate_diagnosis(ctx: TaskContext) -> str:
-    """LLM 只解释确定性结果；失败/无 Key → 模板兜底。"""
+    # LLM 只负责把确定性诊断结果写成自然语言；失败或无 Key 时用模板兜底
     from backend.app.diagnosis import narrate as narrate_mod
 
     narration = narrate_mod.narrate_diagnosis(ctx.params["diagnosis"])
@@ -350,6 +381,7 @@ def _narrate_diagnosis(ctx: TaskContext) -> str:
 
 
 def _write_diagnosis_json(ctx: TaskContext) -> str:
+    # 把诊断结果和叙述写成 JSON 产物
     import json
     from backend.app.storage import file_store as fs
 
@@ -370,7 +402,7 @@ def _write_diagnosis_json(ctx: TaskContext) -> str:
 
 
 def _build_diagnosis_pdf(ctx: TaskContext) -> str:
-    """Phase 3 / S5：学情诊断报告 PDF——只排版统一诊断结果，不重算指标。"""
+    # 只排版诊断结果，不重新计算指标
     from backend.app.services.diagnosis_pdf import create_diagnosis_pdf
 
     path = file_store.build_output_path(ctx.task_id, DIAGNOSIS_PDF_FILE)
@@ -387,11 +419,8 @@ def _build_diagnosis_pdf(ctx: TaskContext) -> str:
 
 
 def _critique_questions(ctx: TaskContext) -> str:
-    """智能组卷质检回流（Phase 5 / S2，§8.1）：LLM 一题一验 + ≤2 轮重生成 + 剔除 + 报告产物。
-
-    全部剔除 → 抛错使任务显式失败（不输出空试卷）；降级（partial/skipped）不阻塞主流程。
-    Phase 5 / S4：critique 带时间/操作预算——按工作流已耗时动态收紧，避免击穿 180s 上限。
-    """
+    # 智能组卷质检：逐题校验，允许最多 2 轮重生成，剔除不合格题
+    # 全部被剔除时抛错，避免输出空试卷；预算按已耗时动态收紧
     from datetime import datetime, timezone
     from backend.app.critique.checker import DEFAULT_TIME_BUDGET_SECONDS, run_critique
 
@@ -432,6 +461,7 @@ def _critique_questions(ctx: TaskContext) -> str:
     ctx.add_artifact("质检报告", CRITIQUE_FILE, path)
 
     final_qs = outcome["questions"]
+    # 如果全部题目都有问题，都被删掉，那就抛出异常。总不能生成空试卷给用户吧？
     if not final_qs:
         raise ValueError("全部题目质检未通过（已剔除），任务终止：无法生成有效试卷")
     ctx.params["questions"] = final_qs
@@ -442,7 +472,7 @@ def _critique_questions(ctx: TaskContext) -> str:
             f"未复核 {s['unverified']}，剩 {len(final_qs)} 题")
 
 
-# 各工作流的剩余节点（① understand_task 之后）
+# 各工作流的剩余节点（在 understand_task 之后）
 WORKFLOW_NODES = {
     "exam_loop": [
         ("fetch_knowledge", _fetch_knowledge),
@@ -474,13 +504,17 @@ WORKFLOW_NODES = {
     ],
 }
 
-
+# 核心执行函数，每个节点执行前后采集 Trace 
+# 记录节点耗时、LLM 调用明细、状态和消息到 StepRecord
+# 有失败就抛出异常中止任务，然后由 run_workflow 捕获，标记任务失败
 def _run_node(ctx: TaskContext, name: str, fn) -> None:
     log = task_logger("app.agent.workflow", ctx.task_id)
+    # 创建 StepRecord，开始记录
     step = ctx.add_step(name)
     log.info("节点开始：%s", name)
+    # 推送 SSE 事件，并在前端显示节点进度
     ctx.push_event({"type": "step", "node": name, "status": STEP_RUNNING, "message": ""})
-    # §6.1 Trace 采集：节点前后包裹；采集失败只告警不阻断任务
+    # Trace 采集：节点前后包裹；采集失败只告警不阻断任务
     from backend.app.tracing import collector as tracing
     from datetime import datetime, timezone
 
@@ -491,6 +525,7 @@ def _run_node(ctx: TaskContext, name: str, fn) -> None:
         col = tracing.begin_node(ctx.task_id, name)
     except Exception:
         log.exception("Trace begin_node 失败（不影响执行）")
+    # 执行节点并处理异常
     try:
         message = fn(ctx)
         step.status = STEP_DONE
@@ -500,7 +535,9 @@ def _run_node(ctx: TaskContext, name: str, fn) -> None:
         step.status = STEP_FAILED
         step.message = str(exc)
         log.error("节点失败：%s → %s", name, exc, exc_info=True)
+        # 节点失败就中止任务，将异常上抛 run_workflow 捕获,上层会中止工作流
         raise
+    # 无论成功还是失败，都执行收尾工作
     finally:
         # 聚合本节点的 LLM 调用明细 → StepRecord（tokens/cost 缺失保留 NULL）
         step.ended_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -523,30 +560,33 @@ def _run_node(ctx: TaskContext, name: str, fn) -> None:
                  "cost": step.cost, "latency_ms": step.latency_ms,
                  "model": step.llm_model, "usage_source": step.usage_source}
         ctx.push_event(event)
-        # §7.3 持久化：每节点终态写穿透（重启后步骤可查；写失败不影响执行）
+        # 持久化：每节点终态写穿透（重启后步骤可查；写失败不影响执行）
         try:
             task_store.update(ctx)
         except Exception:
             log.exception("任务步骤持久化失败（不影响执行）")
 
 
+# 整个工作流测核心调度
 def run_workflow(ctx: TaskContext, skip_plan: bool = False) -> None:
-    """执行任务：① 理解任务 → 按工作流执行剩余节点。失败即中止。
+    # 执行任务：理解任务 → 按工作流执行剩余节点。失败就中止。
 
-    skip_plan=True：跳过 Planner（直接任务，如 class_diagnosis 已带 class_id）。
-    """
+    # skip_plan=True：跳过 Planner（直接任务，如 class_diagnosis 已带 class_id）。
+
     log = task_logger("app.agent.workflow", ctx.task_id)
     ctx.status = STATUS_RUNNING
     log.info("任务开始：%s", ctx.prompt[:80])
     ctx.push_event({"type": "status", "status": STATUS_RUNNING})
-    task_store.update(ctx)  # §7.3：初始快照（running）
+    task_store.update(ctx)  # 初始快照（running）
     start = time.time()
     try:
+        # 先执行Planner
         if not skip_plan:
             _run_node(ctx, "understand_task", _understand_task)
         nodes = WORKFLOW_NODES.get(ctx.workflow)
         if nodes is None:
             raise ValueError(f"未知工作流：{ctx.workflow}")
+        # 执行节点，元组解包
         for name, fn in nodes:
             _run_node(ctx, name, fn)
             if time.time() - start > WORKFLOW_TIMEOUT:
@@ -571,14 +611,14 @@ def run_workflow(ctx: TaskContext, skip_plan: bool = False) -> None:
 
 
 def run_task(prompt: str) -> TaskContext:
-    """创建任务上下文并同步执行（供 CLI / 测试使用）。"""
+    # 创建任务并同步执行，供 CLI 和测试使用
     ctx = task_store.create(prompt)
     run_workflow(ctx)
     return ctx
 
 
 def run_class_diagnosis_task(class_id: str) -> TaskContext:
-    """创建班级诊断任务上下文并同步执行（class_diagnosis，不经 Planner）。"""
+    # 创建班级诊断任务并同步执行；已带 class_id，跳过 Planner
     ctx = task_store.create(f"班级诊断：{class_id}")
     ctx.workflow = "class_diagnosis"
     ctx.params = {"class_id": class_id}
