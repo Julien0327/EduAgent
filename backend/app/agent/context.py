@@ -10,6 +10,7 @@ import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 
 from backend.app.retrieval.citations import CitationLedger
 
@@ -86,7 +87,7 @@ class TaskContext:
         self.steps.append(step)
         return step
 
-    def add_artifact(self, name: str, file_name: str, path: str) -> None:
+    def add_artifact(self, name: str, file_name: str, path: str | Path) -> None:
         self.artifacts.append(ArtifactRecord(name=name, file_name=file_name, path=str(path)))
         self.push_event({"type": "artifact", "name": name, "file_name": file_name})
 
