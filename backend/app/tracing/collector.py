@@ -1,21 +1,21 @@
-"""Trace 采集器（Phase 3 / S4，§6.1）。
+# Trace 采集器（Phase 3 / S4，§6.1）。
 
-节点级 LLM 调用采集：workflow 在节点开始时 ``begin_node()``、结束时
-``end_node()``；``llm_client`` 在每次请求（含重试、纠错轮）后调用
-``record_llm_call``——**逐次记录，不只记最后一次**。
+# 节点级 LLM 调用采集：workflow 在节点开始时 ``begin_node()``、结束时
+# ``end_node()``；``llm_client`` 在每次请求（含重试、纠错轮）后调用
+# ``record_llm_call``——**逐次记录，不只记最后一次**。
 
-采集基于 contextvars（工作流在后台线程执行，线程内调用链同栈）；
-无活动采集器（CLI 直调 / chat API / 测试）时 ``record_*`` 安全空转。
+# 采集基于 contextvars（工作流在后台线程执行，线程内调用链同栈）；
+# 无活动采集器（CLI 直调 / chat API / 测试）时 ``record_*`` 安全空转。
 
-Usage 真实性（用户 S4 验收要求 1）：
-- usage_source='provider'：模型供应商返回的真实 usage；
-- usage_source='unavailable'：供应商未返回 usage——tokens/cost 记 NULL，
-  **不得用 0 或估算值冒充**；
-- 调用失败也记录（error 字段），tokens NULL。
+# Usage 真实性（用户 S4 验收要求 1）：
+# - usage_source='provider'：模型供应商返回的真实 usage；
+# - usage_source='unavailable'：供应商未返回 usage——tokens/cost 记 NULL，
+#   **不得用 0 或估算值冒充**；
+# - 调用失败也记录（error 字段），tokens NULL。
 
-成本可复算（要求 2）：每条明细固化 model/tokens/单价快照/价格表版本/
-period/cost/latency；Σ明细 == steps 汇总列（测试断言）。
-"""
+# 成本可复算（要求 2）：每条明细固化 model/tokens/单价快照/价格表版本/
+# period/cost/latency；Σ明细 == steps 汇总列（测试断言）。
+
 from __future__ import annotations
 
 import threading

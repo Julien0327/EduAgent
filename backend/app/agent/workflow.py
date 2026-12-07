@@ -47,6 +47,7 @@ DIAGNOSIS_PDF_FILE = "05_学情诊断报告.pdf"
 CRITIQUE_FILE = "03_质检报告.json"  # question_gen 质检回流产物
 
 
+#定义数据结构
 class ProcessStep(BaseModel):
     # 教案里的一个教学环节：step 是环节名，detail 是具体内容
 
@@ -106,7 +107,7 @@ def _generate_exam_seed(ctx: TaskContext) -> str:
     ctx.params["title"] = bank["title"]
     ctx.params["questions"] = bank["questions"]
     ctx.params["question_bank"] = bank
-    # §4.4 引用注入：题库取数登记题目引用（ref=seed:<id>，loader 注入）
+    # 题库取数登记题目引用（ref=seed:<id>，loader 注入）
     for q in bank["questions"]:
         ctx.citations.record("question", q["ref"])
     return f"加载题库 {len(bank['questions'])} 道题（总分 {bank['total_score']}）"
@@ -155,27 +156,27 @@ def _build_exam_docx(ctx: TaskContext) -> str:
     return f"生成试卷 {EXAM_FILE}"
 
 
+# 生成 Excel 答题卡，并登记产物和逐题引用
 def _build_answer_sheet(ctx: TaskContext) -> str:
-    # 生成 Excel 答题卡，并登记产物和逐题引用
     path = file_store.build_output_path(ctx.task_id, ANSWER_SHEET_FILE)
     answer_sheet.create_answer_sheet_xlsx(ctx.params["title"], ctx.params["questions"], path)
     ctx.add_artifact("答题卡", ANSWER_SHEET_FILE, path)
-    # §4.4 装配：答题卡逐题位置（与试卷同题序）
+    # 答题卡逐题位置（与试卷同题序）
     for i, q in enumerate(ctx.params["questions"], 1):
         if q.get("ref"):
             ctx.citations.annotate("question", q["ref"], f"{ANSWER_SHEET_FILE}#第{i}题")
     return f"生成答题卡 {ANSWER_SHEET_FILE}"
 
 
+# 加载预置学生答题数据，供成绩分析使用
 def _load_student_answers(ctx: TaskContext) -> str:
-    # 加载预置学生答题数据，供成绩分析使用
     answers = loader.load_student_answers()
     ctx.params["student_answers"] = answers
     return f"加载预置答题 {len(answers['students'])} 名学生"
 
 
+# 统计平均分、及格率等指标，并找出薄弱知识点
 def _analyze_scores(ctx: TaskContext) -> str:
-    # 统计平均分、及格率等指标，并找出薄弱知识点
     result = score_analysis.analyze_scores(
         ctx.params["student_answers"], ctx.params["question_bank"]
     )
@@ -185,8 +186,8 @@ def _analyze_scores(ctx: TaskContext) -> str:
     return f"平均分 {stats['avg']}，及格率 {stats['pass_rate'] * 100:.1f}%"
 
 
+# 旧版本地诊断节点；当前 exam_loop 实际使用 _a2a_diagnose
 def _diagnose(ctx: TaskContext) -> str:
-    # 旧版本地诊断节点；当前 exam_loop 实际使用 _a2a_diagnose
     weak_names = [kp["name"] for kp in ctx.params["weak_knowledge_points"]]
     r = run_tool("generate_diagnosis", {
         "stats": ctx.params["stats"],
@@ -194,7 +195,6 @@ def _diagnose(ctx: TaskContext) -> str:
     })
     ctx.params["diagnosis"] = r
     return "生成学情诊断"
-
 
 
 # A2A 调用外部 Agent（失败时回退本地诊断）
@@ -290,8 +290,9 @@ def _a2a_diagnose(ctx: TaskContext) -> str:
             }
             return "生成学情诊断（降级兜底）"
 
+
+# 根据成绩统计和诊断内容生成学情报告 PDF
 def _build_report_pdf(ctx: TaskContext) -> str:
-    # 根据成绩统计和诊断内容生成学情报告 PDF
     path = file_store.build_output_path(ctx.task_id, REPORT_FILE)
     report_pdf.create_report_pdf(
         ctx.params["stats"], ctx.params["diagnosis"], ctx.params["weak_knowledge_points"], path
@@ -303,7 +304,7 @@ def _build_report_pdf(ctx: TaskContext) -> str:
 def _generate_lesson_plan_content(ctx: TaskContext) -> str:
     # 让 LLM 按结构化 schema 生成教案正文，结果存入 ctx.params["lesson_content"]
     topic = ctx.params.get("topic") or ctx.params.get("chapter", "")
-    # §4.4：教案基于检索到的知识点生成（KP 引用已在 _fetch_knowledge 登记，
+    # 教案基于检索到的知识点生成（KP 引用已在 _fetch_knowledge 登记，
     # used_in 由 _build_lesson_plan_docx 装配）；KP 描述进 prompt 提升针对性
     kp_names = ctx.params.get("knowledge_points", [])
     kp_line = ""
@@ -337,7 +338,7 @@ def _build_lesson_plan_docx(ctx: TaskContext) -> str:
         ctx.params.get("topic", "") or ctx.params.get("chapter", ""),
         ctx.params["lesson_content"],
         path,
-        kp_refs=ctx.citations.refs("kp"),  # §4.4：教案知识点标注
+        kp_refs=ctx.citations.refs("kp"),  # 教案知识点标注
     )
     ctx.add_artifact("教案", LESSON_PLAN_FILE, path)
     for ref in ctx.citations.refs("kp"):
@@ -345,10 +346,11 @@ def _build_lesson_plan_docx(ctx: TaskContext) -> str:
     return f"生成教案 {LESSON_PLAN_FILE}"
 
 
-# ---------- Phase 3 / S3：class_diagnosis 工作流节点 ----------
+# ---------- class_diagnosis 工作流节点 ----------
 
+# 计算诊断
 def _compute_diagnosis(ctx: TaskContext) -> str:
-    # 确定性诊断：数据 + 掌握度 + 归因 + 真实题库推荐（零 LLM）
+    # 确定性诊断：数据 + 掌握度 + 归因 + 真实题库推荐（无 LLM）
     from backend.app.diagnosis import service as diagnosis_service
 
     class_id = ctx.params["class_id"]
@@ -359,7 +361,7 @@ def _compute_diagnosis(ctx: TaskContext) -> str:
         conn.close()
     ctx.params["diagnosis"] = diagnosis
     ctx.params["class_name"] = diagnosis["data_scope"]["class_name"]
-    # §4.4：归因链 KP + 推荐题登记引用
+    # 归因链 KP + 推荐题登记引用
     for c in diagnosis["chains"]:
         for kp in c["path"]:
             ctx.citations.record("kp", kp)
@@ -371,6 +373,7 @@ def _compute_diagnosis(ctx: TaskContext) -> str:
             f"{sum(g['candidate_count'] for g in diagnosis['recommendations'])} 道推荐题")
 
 
+# 叙事诊断
 def _narrate_diagnosis(ctx: TaskContext) -> str:
     # LLM 只负责把确定性诊断结果写成自然语言；失败或无 Key 时用模板兜底
     from backend.app.diagnosis import narrate as narrate_mod
@@ -378,10 +381,12 @@ def _narrate_diagnosis(ctx: TaskContext) -> str:
     narration = narrate_mod.narrate_diagnosis(ctx.params["diagnosis"])
     ctx.params["narration"] = narration
     return f"诊断叙述（{narration['narration_source']}）"
+# 数字和结论由 Python 算，LLM 只负责"翻译成人话"。
+# 所以 LLM 失败不会让任务失败，只会降级为模板叙述。
 
 
+# 把诊断结果和叙述写成 JSON 产物
 def _write_diagnosis_json(ctx: TaskContext) -> str:
-    # 把诊断结果和叙述写成 JSON 产物
     import json
     from backend.app.storage import file_store as fs
 
@@ -392,6 +397,7 @@ def _write_diagnosis_json(ctx: TaskContext) -> str:
     }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     ctx.add_artifact("诊断结果", DIAGNOSIS_FILE, path)
+    # 补齐引用位置
     for c in ctx.params["diagnosis"]["chains"]:
         for kp in c["path"]:
             ctx.citations.annotate("kp", kp, f"{DIAGNOSIS_FILE}#归因链")
@@ -401,14 +407,14 @@ def _write_diagnosis_json(ctx: TaskContext) -> str:
     return f"生成诊断结果 {DIAGNOSIS_FILE}"
 
 
+# 排版诊断结果，不重新计算指标
 def _build_diagnosis_pdf(ctx: TaskContext) -> str:
-    # 只排版诊断结果，不重新计算指标
     from backend.app.services.diagnosis_pdf import create_diagnosis_pdf
 
     path = file_store.build_output_path(ctx.task_id, DIAGNOSIS_PDF_FILE)
     create_diagnosis_pdf(ctx.params["diagnosis"], ctx.params.get("narration"), path)
     ctx.add_artifact("学情诊断报告", DIAGNOSIS_PDF_FILE, path)
-    # §4.4：归因链 KP 与推荐题的 used_in 装配到 PDF
+    # 归因链 KP 与推荐题的 used_in 装配到 PDF
     for c in ctx.params["diagnosis"]["chains"]:
         for kp in c["path"]:
             ctx.citations.annotate("kp", kp, f"{DIAGNOSIS_PDF_FILE}#归因链")
@@ -418,6 +424,7 @@ def _build_diagnosis_pdf(ctx: TaskContext) -> str:
     return f"生成诊断报告 {DIAGNOSIS_PDF_FILE}"
 
 
+# 组卷质检
 def _critique_questions(ctx: TaskContext) -> str:
     # 智能组卷质检：逐题校验，允许最多 2 轮重生成，剔除不合格题
     # 全部被剔除时抛错，避免输出空试卷；预算按已耗时动态收紧
@@ -461,7 +468,7 @@ def _critique_questions(ctx: TaskContext) -> str:
     ctx.add_artifact("质检报告", CRITIQUE_FILE, path)
 
     final_qs = outcome["questions"]
-    # 如果全部题目都有问题，都被删掉，那就抛出异常。总不能生成空试卷给用户吧？
+    # 如果全部题目都有问题，都被删掉，那就抛出异常。因为。。。总不能生成空试卷给用户吧。。
     if not final_qs:
         raise ValueError("全部题目质检未通过（已剔除），任务终止：无法生成有效试卷")
     ctx.params["questions"] = final_qs
@@ -472,70 +479,92 @@ def _critique_questions(ctx: TaskContext) -> str:
             f"未复核 {s['unverified']}，剩 {len(final_qs)} 题")
 
 
-# 各工作流的剩余节点（在 understand_task 之后）
+
+
+
+
+
+
+# 下面是注册表
+# 非常重要！！！因为这里确定了执行的流程！
 WORKFLOW_NODES = {
+
+    # 种子题库出卷 + 学情分析
     "exam_loop": [
-        ("fetch_knowledge", _fetch_knowledge),
-        ("generate_exam", _generate_exam_seed),
-        ("build_exam_docx", _build_exam_docx),
-        ("build_answer_sheet", _build_answer_sheet),
-        ("load_student_answers", _load_student_answers),
-        ("analyze_scores", _analyze_scores),
-        ("diagnose", _a2a_diagnose),
-        ("build_report_pdf", _build_report_pdf),
+        ("fetch_knowledge", _fetch_knowledge),              # 检索知识点，登记 KP 引用
+        ("generate_exam", _generate_exam_seed),             # 加载种子题库，登记题目引用
+        ("build_exam_docx", _build_exam_docx),              # 生成 Word 试卷
+        ("build_answer_sheet", _build_answer_sheet),        # 生成 Excel 答题卡
+        ("load_student_answers", _load_student_answers),    # 加载预置学生答题数据
+        ("analyze_scores", _analyze_scores),                # 计算平均分、及格率、薄弱知识点
+        ("diagnose", _a2a_diagnose),                        # A2A 外部诊断，失败时本地和模板兜底
+        ("build_report_pdf", _build_report_pdf),            # 生成学情报告 PDF
     ],
+
+    # 智能组卷
     "question_gen": [
-        ("fetch_knowledge", _fetch_knowledge),
-        ("generate_exam", _generate_questions_llm),
-        ("critique_questions", _critique_questions),
-        ("build_exam_docx", _build_exam_docx),
-        ("build_answer_sheet", _build_answer_sheet),
+        ("fetch_knowledge", _fetch_knowledge),              # 检索知识点，登记 KP 引用
+        ("generate_exam", _generate_questions_llm),         # 调用 LLM 实时生成试题
+        ("critique_questions", _critique_questions),        # 逐题质检，最多两轮重生成
+        ("build_exam_docx", _build_exam_docx),              # 生成 Word 试卷
+        ("build_answer_sheet", _build_answer_sheet),        # 生成 Excel 答题卡
     ],
+
+    # AI 教案生成
     "lesson_plan": [
-        ("fetch_knowledge", _fetch_knowledge),
-        ("generate_lesson_plan_content", _generate_lesson_plan_content),
-        ("build_lesson_plan_docx", _build_lesson_plan_docx),
+        ("fetch_knowledge", _fetch_knowledge),              # 检索知识点，登记 KP 引用
+        ("generate_lesson_plan_content", _generate_lesson_plan_content),# 调用 LLM 生成结构化教案正文
+        ("build_lesson_plan_docx", _build_lesson_plan_docx),# 生成 Word 教案并补充引用
     ],
+
+    # 班级学情诊断
     "class_diagnosis": [
-        ("compute_diagnosis", _compute_diagnosis),
-        ("narrate_diagnosis", _narrate_diagnosis),
-        ("write_diagnosis_json", _write_diagnosis_json),
-        ("build_diagnosis_pdf", _build_diagnosis_pdf),
+        ("compute_diagnosis", _compute_diagnosis),          # Python 确定性计算，生成诊断数据
+        ("narrate_diagnosis", _narrate_diagnosis),          # LLM 将诊断结果转换成自然语言
+        ("write_diagnosis_json", _write_diagnosis_json),    # 写入 JSON 文件
+        ("build_diagnosis_pdf", _build_diagnosis_pdf),      # 生成 PDF 诊断报告
     ],
 }
 
-# 核心执行函数，每个节点执行前后采集 Trace 
-# 记录节点耗时、LLM 调用明细、状态和消息到 StepRecord
+
+
+
+
+
+
+
+# 核心执行函数
 # 有失败就抛出异常中止任务，然后由 run_workflow 捕获，标记任务失败
 def _run_node(ctx: TaskContext, name: str, fn) -> None:
     log = task_logger("app.agent.workflow", ctx.task_id)
     # 创建 StepRecord，开始记录
     step = ctx.add_step(name)
     log.info("节点开始：%s", name)
-    # 推送 SSE 事件，并在前端显示节点进度
+    # 推送 SSE 事件，在前端显示节点进度
     ctx.push_event({"type": "step", "node": name, "status": STEP_RUNNING, "message": ""})
-    # Trace 采集：节点前后包裹；采集失败只告警不阻断任务
     from backend.app.tracing import collector as tracing
     from datetime import datetime, timezone
 
     col = None
     t0 = time.perf_counter()
     step.started_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Trace 采集：节点前后包裹；采集失败只告警不阻断任务
     try:
         col = tracing.begin_node(ctx.task_id, name)
     except Exception:
         log.exception("Trace begin_node 失败（不影响执行）")
     # 执行节点并处理异常
     try:
+        # 这里真正开始执行
         message = fn(ctx)
         step.status = STEP_DONE
         step.message = message or "完成"
         log.info("节点完成：%s → %s", name, step.message)
     except Exception as exc:
+        # 节点失败就中止任务，将异常上抛给 run_workflow 捕获，她会中止工作流
         step.status = STEP_FAILED
         step.message = str(exc)
         log.error("节点失败：%s → %s", name, exc, exc_info=True)
-        # 节点失败就中止任务，将异常上抛 run_workflow 捕获,上层会中止工作流
         raise
     # 无论成功还是失败，都执行收尾工作
     finally:
@@ -555,7 +584,6 @@ def _run_node(ctx: TaskContext, name: str, fn) -> None:
             log.exception("Trace 聚合失败（不影响执行）")
         event = {"type": "step", "node": name, "status": step.status,
                  "message": step.message,
-                 # §10.3 SSE step 事件扩展（旧字段全部保留）
                  "tokens_in": step.tokens_in, "tokens_out": step.tokens_out,
                  "cost": step.cost, "latency_ms": step.latency_ms,
                  "model": step.llm_model, "usage_source": step.usage_source}
@@ -583,6 +611,7 @@ def run_workflow(ctx: TaskContext, skip_plan: bool = False) -> None:
         # 先执行Planner
         if not skip_plan:
             _run_node(ctx, "understand_task", _understand_task)
+        # 找对应工作流的节点
         nodes = WORKFLOW_NODES.get(ctx.workflow)
         if nodes is None:
             raise ValueError(f"未知工作流：{ctx.workflow}")
@@ -600,8 +629,8 @@ def run_workflow(ctx: TaskContext, skip_plan: bool = False) -> None:
         log.error("任务失败：%s", exc, exc_info=True)
         ctx.push_event({"type": "status", "status": STATUS_FAILED, "error": str(exc)})
     finally:
-        task_store.update(ctx)  # §7.3：终态写穿透
-        # §4.4 引用注入：任务收尾落盘 citations.json（成功/失败都保存——
+        task_store.update(ctx)  # 终态写穿透
+        # 引用注入：任务收尾落盘 citations.json（成功/失败都保存）
         # 失败任务已发生的取数引用如实保留，覆盖率 100% 不可事后补链）
         try:
             path = file_store.get_outputs_dir(ctx.task_id) / "citations.json"
@@ -610,13 +639,20 @@ def run_workflow(ctx: TaskContext, skip_plan: bool = False) -> None:
             log.exception("citations.json 落盘失败（不影响任务状态）")
 
 
+
+
+
+
+
+
+# workflow的第一个入口
 def run_task(prompt: str) -> TaskContext:
     # 创建任务并同步执行，供 CLI 和测试使用
     ctx = task_store.create(prompt)
     run_workflow(ctx)
     return ctx
 
-
+# workflow的第二个入口
 def run_class_diagnosis_task(class_id: str) -> TaskContext:
     # 创建班级诊断任务并同步执行；已带 class_id，跳过 Planner
     ctx = task_store.create(f"班级诊断：{class_id}")

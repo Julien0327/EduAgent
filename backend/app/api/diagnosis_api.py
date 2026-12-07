@@ -1,9 +1,8 @@
-"""班级诊断 API（Phase 3 / S3，§5/§10.2）。
+# 班级诊断 API（Phase 3 / S3，§5/§10.2）。
+# - GET  /api/classes                    班级列表 + 计数
+# - GET  /api/diagnosis/class/{id}       确定性诊断 JSON（无 LLM）
+# - POST /api/diagnosis/class/{id}/report  202 + SSE 走 class_diagnosis 工作流
 
-- GET  /api/classes                    班级列表 + 计数
-- GET  /api/diagnosis/class/{id}       确定性诊断 JSON（无 LLM）
-- POST /api/diagnosis/class/{id}/report  202 + SSE 走 class_diagnosis 工作流
-"""
 import threading
 
 from fastapi import APIRouter, HTTPException
@@ -52,6 +51,7 @@ def get_class_diagnosis(class_id: str) -> dict:
 
 @router.post("/diagnosis/class/{class_id}/report", status_code=202)
 def create_diagnosis_report(class_id: str) -> dict:
+    # 先检查班级是否存在
     conn = db.connect(None)
     try:
         exists = conn.execute(
@@ -61,6 +61,7 @@ def create_diagnosis_report(class_id: str) -> dict:
     if exists is None:
         raise HTTPException(status_code=404, detail=f"班级不存在：{class_id}")
 
+    # 入口
     ctx = task_store.create(f"班级诊断：{class_id}")
     ctx.workflow = "class_diagnosis"
     ctx.params = {"class_id": class_id}

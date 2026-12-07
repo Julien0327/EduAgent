@@ -1,10 +1,10 @@
-"""诊断叙述（Phase 3 / S3）。
+# 诊断叙述
 
-LLM 只负责把确定性诊断结果转成教师可读的自然语言与教学建议；**不得修改
-掌握度/根因/归因路径/置信度/推荐题目，不得补充无证据结论**，辅助证据必须标注。
+# LLM 只负责把确定性诊断结果转成教师可读的自然语言与教学建议；**不得修改
+# 掌握度/根因/归因路径/置信度/推荐题目，不得补充无证据结论**，辅助证据必须标注。
 
-无 Key / 超时 / 异常 / 输出不符合 schema → 确定性模板兜底，保证基本报告可用。
-"""
+# 无 Key / 超时 / 异常 / 输出不符合 schema → 确定性模板兜底，保证基本报告可用。
+
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
@@ -19,7 +19,7 @@ class DiagnosisNarration(BaseModel):
 
 
 def _facts(diagnosis: dict) -> dict:
-    """从确定性结果抽取事实（供 prompt 与模板复用），不引入任何推测。"""
+    # 从确定性结果抽取事实（供 prompt 与模板复用），不引入任何推测。
     mastery = diagnosis.get("mastery", {})
     chains = diagnosis.get("chains", [])
     weak = [kp for kp, m in mastery.items() if m["state"] == "weak"]
@@ -55,8 +55,9 @@ def _template(diagnosis: dict) -> DiagnosisNarration:
 
 
 def narrate_diagnosis(diagnosis: dict) -> dict:
-    """返回 {summary, diagnosis, suggestions, narration_source}。"""
+    # 返回 {summary, diagnosis, suggestions, narration_source}。
     facts = _facts(diagnosis)
+    # 根本没配Key
     if not settings.DEEPSEEK_API_KEY:
         tpl = _template(diagnosis)
         return {**tpl.model_dump(), "narration_source": "template"}
@@ -66,7 +67,7 @@ def narrate_diagnosis(diagnosis: dict) -> dict:
     system = (
         "你是教学分析专家。下面是已经由确定性规则计算好的学情诊断结果。"
         "你的任务只是把这些结果改写成教师可读的自然语言和教学建议。"
-        "**禁止修改掌握度、根因、归因路径、置信度或推荐题目；禁止补充任何无证据的结论。**"
+        "禁止修改掌握度、根因、归因路径、置信度或推荐题目；禁止补充任何无证据的结论。"
         "若某结论标注了辅助证据或低置信度，必须如实说明，不得当作强证据表述。"
         "务必调用 submit_narration 工具提交结果。"
     )
@@ -76,9 +77,13 @@ def narrate_diagnosis(diagnosis: dict) -> dict:
         "\n请给出：summary（班级总体小结）、diagnosis（薄弱知识点诊断叙述）、"
         "suggestions（3-5 条分层教学建议）。"
     )
+    #配了key，但是超时，网络失败，输出不符合schema
     try:
-        result = structured_completion(system, user, "submit_narration",
-                                       DiagnosisNarration)
+        result = structured_completion(
+            system, user,
+            "submit_narration",
+            DiagnosisNarration
+            )
         return {**result.model_dump(), "narration_source": "llm"}
     except Exception:
         tpl = _template(diagnosis)
