@@ -189,10 +189,12 @@ def _analyze_scores(ctx: TaskContext) -> str:
 # 旧版本地诊断节点；当前 exam_loop 实际使用 _a2a_diagnose
 def _diagnose(ctx: TaskContext) -> str:
     weak_names = [kp["name"] for kp in ctx.params["weak_knowledge_points"]]
-    r = run_tool("generate_diagnosis", {
-        "stats": ctx.params["stats"],
-        "weak_knowledge_points": weak_names,
-    })
+    r = run_tool(
+        "generate_diagnosis", {
+            "stats": ctx.params["stats"],
+            "weak_knowledge_points": weak_names,
+            }
+        )
     ctx.params["diagnosis"] = r
     return "生成学情诊断"
 

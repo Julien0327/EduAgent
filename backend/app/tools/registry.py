@@ -1,15 +1,15 @@
-"""Tool 注册表。
+# Tool 注册表
 
-统一管理 Agent 可用的工具：提供 OpenAI Function Calling 所需的 schema，
-以及带校验的执行入口。工具分为两类（对应技术方案 §5 / §9）：
-    - LLM 工具（search_knowledge_points / generate_questions / generate_diagnosis）：
-      注册进注册表，可被 Executor 的工具循环调用；
-    - 确定性文档服务（exam_docx / answer_sheet / report_pdf / lesson_plan）：
-      不进注册表，由 Workflow 确定性调用，LLM 永远拿不到它们的 schema。
+# 统一管理 Agent 可用的工具：提供 OpenAI Function Calling 所需的 schema，
+# 以及带校验的执行入口。工具分为两类（对应技术方案 §5 / §9）：
+#     - LLM 工具（search_knowledge_points / generate_questions / generate_diagnosis）：
+#       注册进注册表，可被 Executor 的工具循环调用；
+#     - 确定性文档服务（exam_docx / answer_sheet / report_pdf / lesson_plan）：
+#       不进注册表，由 Workflow 确定性调用，LLM 永远拿不到它们的 schema。
 
-参数校验用 Pydantic 模型作为单一来源：既通过 model_json_schema() 生成给
-LLM 的 tools 参数，又在执行前用 model_validate() 做严格校验，不新增 jsonschema 依赖。
-"""
+# 参数校验用 Pydantic 模型作为单一来源：既通过 model_json_schema() 生成给
+# LLM 的 tools 参数，又在执行前用 model_validate() 做严格校验，不新增 jsonschema 依赖。
+
 from dataclasses import dataclass
 from typing import Callable
 
