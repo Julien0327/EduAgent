@@ -1,9 +1,9 @@
-"""智能组卷工具（LLM 实时出题）。
+# 智能组卷工具（LLM 实时出题）。
 
-generate_questions 的 handler 调 LLM 命制题目并返回结构化 JSON；题目编号、
-分值分配、知识点 ID 映射等确定性逻辑由 handler 完成，不依赖 LLM（对应技术方案 §9/§12：
-LLM 只负责内容，确定性任务负责结构）。
-"""
+# generate_questions 的 handler 调 LLM 命制题目并返回结构化 JSON；题目编号、
+# 分值分配、知识点 ID 映射等确定性逻辑由 handler 完成，不依赖 LLM
+# LLM 只负责内容，确定性任务负责结构。
+
 from typing import Literal
 
 from pydantic import BaseModel, Field

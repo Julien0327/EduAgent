@@ -1,20 +1,21 @@
-# Trace 采集器（Phase 3 / S4，§6.1）。
+# Trace 采集器
 
-# 节点级 LLM 调用采集：workflow 在节点开始时 ``begin_node()``、结束时
-# ``end_node()``；``llm_client`` 在每次请求（含重试、纠错轮）后调用
-# ``record_llm_call``——**逐次记录，不只记最后一次**。
+# 节点级 LLM 调用采集：
+# workflow 在节点开始时 begin_node();
+# 结束时 end_node()；
+# llm_client在每次请求（含重试、纠错轮）后, 调用record_llm_call逐次记录，不只记最后一次。
 
 # 采集基于 contextvars（工作流在后台线程执行，线程内调用链同栈）；
 # 无活动采集器（CLI 直调 / chat API / 测试）时 ``record_*`` 安全空转。
 
-# Usage 真实性（用户 S4 验收要求 1）：
+# Usage 真实性：
 # - usage_source='provider'：模型供应商返回的真实 usage；
 # - usage_source='unavailable'：供应商未返回 usage——tokens/cost 记 NULL，
 #   **不得用 0 或估算值冒充**；
 # - 调用失败也记录（error 字段），tokens NULL。
 
-# 成本可复算（要求 2）：每条明细固化 model/tokens/单价快照/价格表版本/
-# period/cost/latency；Σ明细 == steps 汇总列（测试断言）。
+# 成本可复算：每条明细固化 model/tokens/单价快照/价格表版本/
+# period/cost/latency；Σ明细 == steps 汇总列（测试断言）
 
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ from datetime import datetime, timezone
 
 @dataclass
 class LlmCallRecord:
-    """单次 LLM 调用明细（JSON 落库 steps.llm_calls 的元素）。"""
+    # 单次 LLM 调用明细（JSON 落库 steps.llm_calls 的元素）。
 
     kind: str = "llm"                 # llm / tool
     model: str | None = None
@@ -59,7 +60,7 @@ class LlmCallRecord:
 
 @dataclass
 class NodeCollector:
-    """一个工作流节点内的采集容器。"""
+    # 一个工作流节点内的采集容器
 
     task_id: str = ""
     node: str = ""
@@ -98,11 +99,10 @@ def current() -> NodeCollector | None:
 def record_llm_call(model: str | None, tool: str | None,
                     usage: dict | None, latency_ms: int,
                     error: str | None = None) -> None:
-    """llm_client 每次请求后调用（成功/失败都记）。无采集器时空转。
+    # llm_client 每次请求后调用（成功/失败都记）。无采集器时空转。
 
-    usage: {"prompt_tokens":..,"completion_tokens":..,"cache_hit_tokens":..}
-    或 None（供应商未返回）。attempt 由采集器按节点内顺序自动编号。
-    """
+    # usage: {"prompt_tokens":..,"completion_tokens":..,"cache_hit_tokens":..}
+    # 或 None（供应商未返回）。attempt 由采集器按节点内顺序自动编号。
     col = _current.get()
     if col is None:
         return
@@ -130,7 +130,12 @@ def record_tool_call(name: str, latency_ms: int, error: str | None = None) -> No
 
 
 def _price(rec: LlmCallRecord) -> None:
-    """按调用时刻牌价计算成本；失败不阻断（cost 保持 None + error 注明）。"""
+    # 按调用时刻牌价计算成本；失败不阻断（cost 保持 None + error 注明）
+    if not rec.model:
+        # 供应商未返回模型名时无法定价，如实标注而不是按 0 计费
+        rec.cost_cny = None
+        rec.error = (rec.error + "; " if rec.error else "") + "pricing_failed: model 缺失"
+        return
     try:
         from backend.app.annotation.client import Usage
         from backend.app.annotation import pricing
@@ -150,13 +155,13 @@ def _price(rec: LlmCallRecord) -> None:
 
 
 def aggregate(col: NodeCollector | None) -> dict:
-    """把节点采集结果聚合为 steps 列值。
+    # 把节点采集结果聚合为 steps 列值。
 
-    - 无调用：usage_source='none'，tokens/cost=0（事实值：确实没有调用）。
-    - 有调用：tokens/cost = 已知部分之和；全部缺 usage → NULL（不写假 0）。
-    - usage_source：provider（全部有 usage）/ partial（部分缺）/
-      unavailable（全部缺）。
-    """
+    # - 无调用：usage_source='none'，tokens/cost=0（事实值：确实没有调用）。
+    # - 有调用：tokens/cost = 已知部分之和；全部缺 usage → NULL（不写假 0）。
+    # - usage_source：
+    # provider（全部有 usage）/ partial（部分缺）/ unavailable（全部缺）。
+
     if col is None or not col.calls:
         return {"tokens_in": 0, "tokens_out": 0, "cost": 0.0,
                 "usage_source": "none", "llm_model": None, "llm_calls": []}

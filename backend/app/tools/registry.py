@@ -6,13 +6,18 @@
 # 工具分为两类：
 
     # 1、LLM 工具（
-    #   search_knowledge_points;
-    #   generate_questions;
-    #   generate_diagnosis;
-    # ）
+            # search_knowledge_points;
+            # generate_questions;
+            # generate_diagnosis;
+        # ）
     # 注册进注册表，可被 Executor 的工具循环调用；
 
-    # 2、确定性文档服务（exam_docx / answer_sheet / report_pdf / lesson_plan）
+    # 2、确定性文档服务（
+            # exam_docx;
+            # answer_sheet;
+            # report_pdf;
+            # lesson_plan
+        # ）
     # 不进注册表，由 Workflow 确定性调用，LLM 拿不到它们的 schema。
 
 # 这是该项目刻意做出的设计：
