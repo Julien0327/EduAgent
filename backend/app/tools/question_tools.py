@@ -47,13 +47,15 @@ class QuestionSet(BaseModel):
     params_model=GenerateQuestionsParams,
 )
 def generate_questions(params: GenerateQuestionsParams) -> dict:
+
+    # 第一阶段：知识点映射
     kp_data = load_knowledge_points()["knowledge_points"]
     name_to_id = {kp["name"]: kp["kp_id"] for kp in kp_data}
     name_to_desc = {kp["name"]: kp["description"] for kp in kp_data}
 
-    # S3 起知识点名称来自检索层（DB 82 小学 KP；初中已按决策㉝归档），与种子 KP 体系不同——kp_id 映射
+    # 起知识点名称来自检索层（DB 82 小学 KP），与种子 KP 体系不同——kp_id 映射
     # 尽力而为：能映射的结构标注，映射不到的如实记录 unmapped，不阻塞出题
-    # （prompt 以名称+描述为核心输入）。
+    # prompt 以名称+描述为核心输入
     mapped_ids = [name_to_id[n] for n in params.knowledge_points if n in name_to_id]
     unmapped = [n for n in params.knowledge_points if n not in name_to_id]
 
@@ -70,6 +72,7 @@ def generate_questions(params: GenerateQuestionsParams) -> dict:
         "要求：选择题 options 为 4 个形如 'A. xxx' 的选项；填空题、解答题 options 为 null。"
     )
 
+    # 第二阶段：调用 LLM 生成题目
     result = structured_completion(system, user, "submit_questions", QuestionSet)
     raw_questions = [q.model_dump() for q in result.questions]
 
@@ -77,6 +80,7 @@ def generate_questions(params: GenerateQuestionsParams) -> dict:
         return {"error": f"生成的题目数量不足（期望 {params.count}，实际 {len(raw_questions)}）"}
     raw_questions = raw_questions[: params.count]
 
+    # 第三阶段：Python 完成确定性处理
     scores = _allocate_scores(raw_questions, params.total_score)
 
     questions = []
@@ -90,12 +94,30 @@ def generate_questions(params: GenerateQuestionsParams) -> dict:
                 "answer": q["answer"],
                 "score": scores[i],
                 "difficulty": q["difficulty"],
-                "knowledge_points": [mapped_ids[i % len(mapped_ids)]] if mapped_ids else [],
+                # 这里采用的是轮流分配知识点 ID 的方式，而不是根据每道题的实际内容判断知识点。
+                # 这是一种确定性分配策略，但不代表每道题一定真正考查对应的知识点。
+                # 这个地方可以作为以后优化的方向。
+                "knowledge_points": [
+                    mapped_ids[i % len(mapped_ids)]
+                    ] if mapped_ids else [],
                 "analysis": q.get("analysis", ""),
             }
         )
 
     out = {"questions": questions, "total_score": params.total_score}
+    # 如果存在无法映射的知识点，还会额外返回 unmapped_kp_names
     if unmapped:
         out["unmapped_kp_names"] = unmapped  # 如实上报，供调用方/账本核查
     return out
+
+# 装饰器在模块导入、函数定义完成时执行注册。
+
+# 也就是说，当 Python 导入 question_tools.py，执行到这个装饰器时：
+# 1. Python 创建 generate_questions 函数对象。
+# 2. tool(...) 创建装饰器。
+# 3. 装饰器接收到函数对象 fn。
+# 4. 装饰器调用 registry.register(...)。
+# 5. 注册表保存工具名称、描述、参数 Schema、参数模型和 handler 函数。
+# 因此，注册表中保存的并不只是工具名称，还保存了真正负责执行的 Python 函数。
+
+# 这一点很重要：LLM 不会直接执行 Python 函数。LLM 只是根据 Schema 生成工具调用请求，真正调用 handler 的是你自己的程序。

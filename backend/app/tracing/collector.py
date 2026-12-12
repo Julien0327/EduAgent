@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 class LlmCallRecord:
     # 单次 LLM 调用明细（JSON 落库 steps.llm_calls 的元素）。
 
-    kind: str = "llm"                 # llm / tool
+    kind: str = "llm"                 # 用来区分 llm / tool
     model: str | None = None
     tool: str | None = None           # structured 输出的 submit_* 名或 chat
     attempt: int = 1
@@ -77,6 +77,7 @@ class NodeCollector:
 _current: ContextVar[NodeCollector | None] = ContextVar("trace_node", default=None)
 
 
+# 开始节点时，先创建一个采集器，并将它设置为当前上下文的采集器
 def begin_node(task_id: str, node: str) -> NodeCollector:
     col = NodeCollector(
         task_id=task_id, node=node,
@@ -86,19 +87,26 @@ def begin_node(task_id: str, node: str) -> NodeCollector:
     return col
 
 
+# 结束节点时，取出当前采集器，然后清空上下文
 def end_node() -> NodeCollector | None:
     col = _current.get()
     _current.set(None)
     return col
+
+# 注意：清空的是当前上下文中的引用，并不是删除采集器对象。
+# 调用方仍然可以使用返回的 col
 
 
 def current() -> NodeCollector | None:
     return _current.get()
 
 
-def record_llm_call(model: str | None, tool: str | None,
-                    usage: dict | None, latency_ms: int,
-                    error: str | None = None) -> None:
+# 接下来时两种记录函数
+# 记录LLM调用
+def record_llm_call(
+        model: str | None, tool: str | None,
+        usage: dict | None, latency_ms: int,
+        error: str | None = None) -> None:
     # llm_client 每次请求后调用（成功/失败都记）。无采集器时空转。
 
     # usage: {"prompt_tokens":..,"completion_tokens":..,"cache_hit_tokens":..}
@@ -120,6 +128,7 @@ def record_llm_call(model: str | None, tool: str | None,
     col.add(rec)
 
 
+# 记录Tool调用
 def record_tool_call(name: str, latency_ms: int, error: str | None = None) -> None:
     """executor 工具调用记录（kind='tool'，无 token 语义）。"""
     col = _current.get()
@@ -196,3 +205,7 @@ def aggregate(col: NodeCollector | None) -> dict:
         "llm_model": ",".join(models) if models else None,
         "llm_calls": [c.to_dict() for c in col.calls],
     }
+
+
+# 这个文件值得仔细理解，因为它涉及一个实际工程中很重要的能力：
+# 记录 Agent 执行过程中发生了什么，以及每次调用花费了多少时间、多少 Token 和多少钱。
