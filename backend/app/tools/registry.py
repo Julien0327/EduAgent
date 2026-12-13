@@ -1,33 +1,22 @@
-# Tool 注册表
+"""Tool 注册表
 
-# 统一管理 Agent 可用的工具：
-# 提供 OpenAI Function Calling 所需的 schema，以及带校验的执行入口
+统一管理 Agent 可用的工具：
+提供 OpenAI Function Calling 所需的 schema，以及带校验的执行入口
 
-# 工具分为两类：
+工具分为两类：
+1、LLM 工具（search_knowledge_points / generate_questions / generate_diagnosis）：
+注册进注册表，可被 Executor 的工具循环调用；
+2、确定性文档服务（exam_docx / answer_sheet / report_pdf / lesson_plan）：
+不进注册表，由 Workflow 确定性调用，LLM 拿不到它们的 schema。
 
-    # 1、LLM 工具（
-            # search_knowledge_points;
-            # generate_questions;
-            # generate_diagnosis;
-        # ）
-    # 注册进注册表，可被 Executor 的工具循环调用；
+这是该项目刻意做出的设计：
+让大模型能使用检索、生成、诊断等能力，
+但不把 Word、PDF 等文档生成服务的调用权交给大模型自由决定。
 
-    # 2、确定性文档服务（
-            # exam_docx;
-            # answer_sheet;
-            # report_pdf;
-            # lesson_plan
-        # ）
-    # 不进注册表，由 Workflow 确定性调用，LLM 拿不到它们的 schema。
-
-# 这是该项目刻意做出的设计：
-# 让大模型能使用检索、生成、诊断等能力，
-# 但不把 Word、PDF 等文档生成服务的调用权交给大模型自由决定。
-
-# 参数校验用 Pydantic 模型作为单一来源：
-# 既通过 model_json_schema() 生成给LLM 的 tools 参数，
-# 又在执行前用 model_validate() 做严格校验，不新增 jsonschema 依赖。
-
+参数校验用 Pydantic 模型作为单一来源：
+既通过 model_json_schema() 生成给 LLM 的 tools 参数，
+又在执行前用 model_validate() 做严格校验，不新增 jsonschema 依赖。
+"""
 from dataclasses import dataclass
 from typing import Callable
 
@@ -66,7 +55,7 @@ class ToolRegistry:
 
     # 详细说明见底部备注
     def get_schemas(self) -> list[dict]:
-        # 返回全部工具的 OpenAI tools 格式 schema 列表
+        """返回全部工具的 OpenAI tools 格式 schema 列表。"""
         return [
             {
                 "type": "function",
@@ -81,7 +70,7 @@ class ToolRegistry:
 
     # 这里是真正执行的函数
     def execute(self, name: str, params: dict) -> dict:
-        # 校验入参并执行工具；任何失败都返回 {"error": ...}，不向外抛异常。
+        """校验入参并执行工具；任何失败都返回 {"error": ...}，不向外抛异常。"""
         tool = self._tools.get(name)
         # 找到工具
         if tool is None:
@@ -102,7 +91,7 @@ registry = ToolRegistry()
 
 
 def tool(name: str, description: str, params_model: type[BaseModel]):
-    # 装饰器：把函数注册为工具（入参经 params_model 校验后传给函数）。
+    """装饰器：把函数注册为工具（入参经 params_model 校验后传给函数）。"""
     def decorator(fn: Callable):
         registry.register(name, description, params_model, fn)
         return fn

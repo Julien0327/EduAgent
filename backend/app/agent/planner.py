@@ -1,8 +1,8 @@
-# 任务规划器（Planner）。
+"""任务规划器（Planner）。
 
-# 用 1 次 LLM 调用把自然语言任务解析为结构化计划（工作流 + 参数）。
-# LLM 解析失败或章节缺失时，回退到基于关键词的确定性解析，确保能跑。
-
+用 1 次 LLM 调用把自然语言任务解析为结构化计划（工作流 + 参数）。
+LLM 解析失败或章节缺失时，回退到基于关键词的确定性解析，确保能跑。
+"""
 import re
 from typing import Literal
 from backend.logging_config import get_logger

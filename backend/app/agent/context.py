@@ -1,7 +1,8 @@
-# 任务上下文与任务存储（SQLite 持久化）
+"""任务上下文与任务存储（SQLite 持久化）。
 
-# TaskContext 承载一次 Agent 任务的参数、步骤、产物与状态
-# 对应技术方案 §4 的Context 组件，无 LLM、无编排逻辑。
+TaskContext 承载一次 Agent 任务的参数、步骤、产物与状态
+对应技术方案的 Context 组件，无 LLM、无编排逻辑。
+"""
 import json
 import queue
 import sqlite3

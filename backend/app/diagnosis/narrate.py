@@ -1,10 +1,10 @@
-# 诊断叙述
+"""诊断叙述。
 
-# LLM 只负责把确定性诊断结果转成教师可读的自然语言与教学建议；**不得修改
-# 掌握度/根因/归因路径/置信度/推荐题目，不得补充无证据结论**，辅助证据必须标注。
+LLM 只负责把确定性诊断结果转成教师可读的自然语言与教学建议；**不得修改
+掌握度/根因/归因路径/置信度/推荐题目，不得补充无证据结论**，辅助证据必须标注。
 
-# 无 Key / 超时 / 异常 / 输出不符合 schema → 确定性模板兜底，保证基本报告可用。
-
+无 Key / 超时 / 异常 / 输出不符合 schema → 确定性模板兜底，保证基本报告可用。
+"""
 from __future__ import annotations
 
 from pydantic import BaseModel, Field
@@ -19,7 +19,7 @@ class DiagnosisNarration(BaseModel):
 
 
 def _facts(diagnosis: dict) -> dict:
-    # 从确定性结果抽取事实（供 prompt 与模板复用），不引入任何推测。
+    """从确定性结果抽取事实（供 prompt 与模板复用），不引入任何推测。"""
     mastery = diagnosis.get("mastery", {})
     chains = diagnosis.get("chains", [])
     weak = [kp for kp, m in mastery.items() if m["state"] == "weak"]
@@ -55,7 +55,7 @@ def _template(diagnosis: dict) -> DiagnosisNarration:
 
 
 def narrate_diagnosis(diagnosis: dict) -> dict:
-    # 返回 {summary, diagnosis, suggestions, narration_source}。
+    """返回 {summary, diagnosis, suggestions, narration_source}。"""
     facts = _facts(diagnosis)
     # 根本没配Key
     if not settings.DEEPSEEK_API_KEY:

@@ -1,8 +1,9 @@
-# 班级诊断 API（Phase 3 / S3，§5/§10.2）。
-# - GET  /api/classes                    班级列表 + 计数
-# - GET  /api/diagnosis/class/{id}       确定性诊断 JSON（无 LLM）
-# - POST /api/diagnosis/class/{id}/report  202 + SSE 走 class_diagnosis 工作流
+"""班级诊断 API。
 
+- GET  /api/classes                    班级列表 + 计数
+- GET  /api/diagnosis/class/{id}       确定性诊断 JSON（无 LLM）
+- POST /api/diagnosis/class/{id}/report  202 + SSE 走 class_diagnosis 工作流
+"""
 import threading
 
 from fastapi import APIRouter, HTTPException

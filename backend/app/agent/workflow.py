@@ -1,15 +1,15 @@
-# 工作流编排（Workflow）
+"""工作流编排（Workflow）。
 
-# 预定义工作流 + 节点内单工具调用。
-# 三个工作流：
-# - exam_loop：种子题库出卷 + 成绩分析 + 学情报告
-# - question_gen：智能组卷，LLM 实时出题
-# - lesson_plan：AI 教案生成
+预定义工作流 + 节点内单工具调用。
+三个工作流：
+- exam_loop：种子题库出卷 + 成绩分析 + 学情报告
+- question_gen：智能组卷，LLM 实时出题
+- lesson_plan：AI 教案生成
 
-# 工作流由 Python 函数按固定顺序组成；任一节点失败即中止（fail-fast），
-# 配合全局超时上限，杜绝无限循环
-# 出卷与成绩分析两者都用种子题库，保证试卷 / 答题卡 / 报告数据一致
-
+工作流由 Python 函数按固定顺序组成；任一节点失败即中止（fail-fast），
+配合全局超时上限，杜绝无限循环
+出卷与成绩分析两者都用种子题库，保证试卷 / 答题卡 / 报告数据一致
+"""
 import json
 import time
 
@@ -49,15 +49,16 @@ CRITIQUE_FILE = "03_质检报告.json"  # question_gen 质检回流产物
 
 #定义数据结构
 class ProcessStep(BaseModel):
-    # 教案里的一个教学环节：step 是环节名，detail 是具体内容
+    """教案里的一个教学环节：step 是环节名，detail 是具体内容。"""
 
     step: str
     detail: str
 
 
 class LessonPlanContent(BaseModel):
-    # 教案正文内容结构，匹配 structured_completion 的 submit_lesson_plan 工具 schema
-    # 教案正文结构化，匹配 lesson_plan.create_lesson_plan_docx 的 content）
+    """教案正文内容结构，匹配 structured_completion 的 submit_lesson_plan 工具 schema，
+    也匹配 lesson_plan.create_lesson_plan_docx 的 content。
+    """
 
     objectives: list[str]
     key_points: str
@@ -102,7 +103,7 @@ def _fetch_knowledge(ctx: TaskContext) -> str:
 
 # 加载种子题库
 def _generate_exam_seed(ctx: TaskContext) -> str:
-    # exam_loop 专用：加载种子题库，保证出卷和成绩分析使用同一套题
+    """exam_loop 专用：加载种子题库，保证出卷和成绩分析使用同一套题。"""
     bank = loader.load_question_bank()
     ctx.params["title"] = bank["title"]
     ctx.params["questions"] = bank["questions"]
@@ -115,7 +116,7 @@ def _generate_exam_seed(ctx: TaskContext) -> str:
 
 # 调用大模型实时生成试题
 def _generate_questions_llm(ctx: TaskContext) -> str:
-    # 智能组卷（question_gen）出题
+    """智能组卷（question_gen）出题。"""
     params = ctx.params
     # 把前面检索到的知识点、题目数量、难度、题型和总分参数传递给 generate_questions 工具。
     r = run_tool("generate_questions", {
@@ -201,8 +202,10 @@ def _diagnose(ctx: TaskContext) -> str:
 
 # A2A 调用外部 Agent（失败时回退本地诊断）
 def _a2a_diagnose(ctx: TaskContext) -> str:
-    # 优先调用外部 Agent 做学情诊断；失败时回退本地 LLM，再失败则用模板兜底
-    # 无论成功失败都记录 a2a_metadata，便于排查
+    """优先调用外部 Agent 做学情诊断；失败时回退本地 LLM，再失败则用模板兜底。
+
+    无论成功失败都记录 a2a_metadata，便于排查。
+    """
     log = task_logger("app.agent.workflow", ctx.task_id)
     weak_names = [kp["name"] for kp in ctx.params["weak_knowledge_points"]]
     stats = ctx.params["stats"]
@@ -352,7 +355,7 @@ def _build_lesson_plan_docx(ctx: TaskContext) -> str:
 
 # 计算诊断
 def _compute_diagnosis(ctx: TaskContext) -> str:
-    # 确定性诊断：数据 + 掌握度 + 归因 + 真实题库推荐（无 LLM）
+    """确定性诊断：数据 + 掌握度 + 归因 + 真实题库推荐（无 LLM）。"""
     from backend.app.diagnosis import service as diagnosis_service
 
     class_id = ctx.params["class_id"]
@@ -377,14 +380,16 @@ def _compute_diagnosis(ctx: TaskContext) -> str:
 
 # 叙事诊断
 def _narrate_diagnosis(ctx: TaskContext) -> str:
-    # LLM 只负责把确定性诊断结果写成自然语言；失败或无 Key 时用模板兜底
+    """LLM 只负责把确定性诊断结果写成自然语言；失败或无 Key 时用模板兜底。
+
+    数字和结论由 Python 算，LLM 只负责"翻译成人话"，
+    所以 LLM 失败不会让任务失败，只会降级为模板叙述。
+    """
     from backend.app.diagnosis import narrate as narrate_mod
 
     narration = narrate_mod.narrate_diagnosis(ctx.params["diagnosis"])
     ctx.params["narration"] = narration
     return f"诊断叙述（{narration['narration_source']}）"
-# 数字和结论由 Python 算，LLM 只负责"翻译成人话"。
-# 所以 LLM 失败不会让任务失败，只会降级为模板叙述。
 
 
 # 把诊断结果和叙述写成 JSON 产物
@@ -409,8 +414,8 @@ def _write_diagnosis_json(ctx: TaskContext) -> str:
     return f"生成诊断结果 {DIAGNOSIS_FILE}"
 
 
-# 排版诊断结果，不重新计算指标
 def _build_diagnosis_pdf(ctx: TaskContext) -> str:
+    """排版诊断结果，不重新计算指标。"""
     from backend.app.services.diagnosis_pdf import create_diagnosis_pdf
 
     path = file_store.build_output_path(ctx.task_id, DIAGNOSIS_PDF_FILE)
@@ -428,8 +433,10 @@ def _build_diagnosis_pdf(ctx: TaskContext) -> str:
 
 # 组卷质检
 def _critique_questions(ctx: TaskContext) -> str:
-    # 智能组卷质检：逐题校验，允许最多 2 轮重生成，剔除不合格题
-    # 全部被剔除时抛错，避免输出空试卷；预算按已耗时动态收紧
+    """智能组卷质检：逐题校验，允许最多 2 轮重生成，剔除不合格题。
+
+    全部被剔除时抛错，避免输出空试卷；预算按已耗时动态收紧。
+    """
     from datetime import datetime, timezone
     from backend.app.critique.checker import DEFAULT_TIME_BUDGET_SECONDS, run_critique
 
@@ -599,10 +606,10 @@ def _run_node(ctx: TaskContext, name: str, fn) -> None:
 
 # 整个工作流测核心调度
 def run_workflow(ctx: TaskContext, skip_plan: bool = False) -> None:
-    # 执行任务：理解任务 → 按工作流执行剩余节点。失败就中止。
+    """执行任务：理解任务 → 按工作流执行剩余节点。失败就中止。
 
-    # skip_plan=True：跳过 Planner（直接任务，如 class_diagnosis 已带 class_id）。
-
+    skip_plan=True：跳过 Planner（直接任务，如 class_diagnosis 已带 class_id）。
+    """
     log = task_logger("app.agent.workflow", ctx.task_id)
     ctx.status = STATUS_RUNNING
     log.info("任务开始：%s", ctx.prompt[:80])
@@ -649,14 +656,14 @@ def run_workflow(ctx: TaskContext, skip_plan: bool = False) -> None:
 
 # workflow的第一个入口
 def run_task(prompt: str) -> TaskContext:
-    # 创建任务并同步执行，供 CLI 和测试使用
+    """创建任务并同步执行，供 CLI 和测试使用。"""
     ctx = task_store.create(prompt)
     run_workflow(ctx)
     return ctx
 
 # workflow的第二个入口
 def run_class_diagnosis_task(class_id: str) -> TaskContext:
-    # 创建班级诊断任务并同步执行；已带 class_id，跳过 Planner
+    """创建班级诊断任务并同步执行；已带 class_id，跳过 Planner。"""
     ctx = task_store.create(f"班级诊断：{class_id}")
     ctx.workflow = "class_diagnosis"
     ctx.params = {"class_id": class_id}
